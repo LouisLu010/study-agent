@@ -286,3 +286,81 @@ test('方程曲线的纯文本导出保留表达式', () => {
     equations: [{ expr: 'x^2+y^2=4', label: '圆' }],
   }), '[坐标图：直线，圆：x^2+y^2=4]');
 });
+
+test('functions 中的圆锥曲线等式按隐式方程绘制，保留样式和参数', () => {
+  const result = parseGraphSpec(JSON.stringify({
+    params: [{ name: 'a', min: 1, max: 4, value: 2 }],
+    functions: [
+      { expr: 'sin(x)', domain: [-3, 3], label: '正弦' },
+      { expr: 'x^2+y^2=a^2', label: '圆', dashed: true, domain: [-1, 1] },
+      { expr: 'x^2/9+y^2/4=1', label: '椭圆' },
+      { expr: 'x^2/4-y^2/9=1', label: '双曲线' },
+      { expr: 'y^2=4x', label: '抛物线' },
+      { expr: '2x^2+2xy+2y^2=6', label: '旋转椭圆' },
+    ],
+    equations: [{ expr: 'x=1', label: '竖直线' }],
+  }));
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.value.functions.length, 1);
+  assert.deepEqual(result.value.functions[0].domain, [-3, 3]);
+  close(result.value.functions[0].fn(Math.PI / 2), 1);
+  const equations = new Map(result.value.equations.map(e => [e.label, e]));
+  assert.equal(equations.size, 6);
+  for (const [label, x, y] of [['圆', 0, 2], ['椭圆', 0, 2], ['双曲线', -2, 0], ['抛物线', 1, -2], ['旋转椭圆', 1, 1], ['竖直线', 1, 5]]) {
+    close(equations.get(label).at(x, y, { a: 2 }), 0);
+  }
+  assert.equal(equations.get('圆').dashed, true);
+  close(equations.get('圆').at(0, 3, { a: 3 }), 0);
+  assert.equal(toPlainText('```graph\n' + JSON.stringify({ functions: [{ expr: 'x^2+y^2=4' }] }) + '\n```'), '[坐标图：x^2+y^2=4]');
+});
+
+test('方程兼容全角等号，仍拒绝空等式、多重等号和未声明变量', () => {
+  for (const field of ['functions', 'equations']) {
+    const result = parseGraphSpec(JSON.stringify({ [field]: [{ expr: 'x^2+y^2＝4' }] }));
+    assert.equal(result.ok, true, result.error);
+    close(result.value.equations[0].at(0, -2, {}), 0);
+    for (const expr of ['=1', 'x=', 'x=y=1', 'x＝y=1', 'x^2+z^2=1', 'x+=y', 'x<=1']) {
+      assert.equal(parseGraphSpec(JSON.stringify({ [field]: [{ expr }] })).ok, false, expr);
+    }
+    assert.equal(parseGraphSpec(JSON.stringify({
+      params: [{ name: 'y', min: 0, max: 2 }], [field]: [{ expr: 'x^2+y^2=1' }],
+    })).ok, false);
+  }
+});
+
+test('函数和方程列表格式错误时给出明确的错误', () => {
+  for (const field of ['functions', 'equations']) {
+    for (const value of ['x^2+y^2=1', { expr: 'x^2+y^2=1' }]) {
+      const result = parseGraphSpec(JSON.stringify({ [field]: value }));
+      assert.equal(result.ok, false);
+      assert.match(result.error, /应该是数组/);
+    }
+    for (const item of [null, {}, { expr: 1 }]) {
+      const result = parseGraphSpec(JSON.stringify({ [field]: [item] }));
+      assert.equal(result.ok, false);
+      assert.match(result.error, /缺少 expr/);
+    }
+  }
+});
+
+test('方程混合标注点、线段或函数时默认纵轴不会被辅助元素压窄', () => {
+  for (const extra of [
+    { points: [{ x: 0, y: 0 }] },
+    { segments: [{ from: [-2, 0], to: [2, 0] }] },
+    { functions: [{ expr: '0' }] },
+    { functions: [{ expr: 'x/10' }], points: [{ x: 0, y: 12 }] },
+  ]) {
+    const raw = { xRange: [-6, 6], equations: [{ expr: 'x^2/9+y^2/4=1' }], ...extra };
+    const result = parseGraphSpec(JSON.stringify(raw));
+    assert.equal(result.ok, true, result.error);
+    assert.ok(result.value.yRange[0] <= -6);
+    assert.ok(result.value.yRange[1] >= 6);
+    if (extra.points) assert.ok(result.value.yRange[1] >= extra.points[0].y);
+    const explicit = parseGraphSpec(JSON.stringify({ ...raw, yRange: [-3, 3] }));
+    assert.deepEqual(explicit.value.yRange, [-3, 3]);
+  }
+  const promoted = parseGraphSpec(JSON.stringify({
+    xRange: [-6, 6], functions: [{ expr: 'x^2+y^2=4' }, { expr: '0' }],
+  }));
+  assert.deepEqual(promoted.value.yRange, [-6, 6]);
+});

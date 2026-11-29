@@ -622,8 +622,17 @@
       // 物理图像（v-t、x-t）里模型常把自变量写成 t；t 不是参数时当作 x。
       const aliases = names.includes('t') ? {} : { t: 'x' };
 
-      const functions = (raw.functions || []).map((f, i) => {
+      const functionSpecs = [];
+      const equationSpecs = raw.equations || [];
+      if (!Array.isArray(raw.functions || [])) throw new Error('functions 应该是数组');
+      if (!Array.isArray(equationSpecs)) throw new Error('equations 应该是数组');
+      // 模型和旧会话可能把等式放在 functions 中；按表达式内容识别，统一交给隐式曲线绘制。
+      (raw.functions || []).forEach((f, i) => {
         if (!f || typeof f.expr !== 'string') throw new Error('第 ' + (i + 1) + ' 个函数缺少 expr');
+        if (/[=＝]/.test(f.expr)) equationSpecs.push(f);
+        else functionSpecs.push(f);
+      });
+      const functions = functionSpecs.map((f) => {
         const compiled = compileExpression(f.expr, names, aliases);
         const domain = f.domain ? toDomain(f.domain, names, defaults) : null;
         return {
@@ -643,11 +652,11 @@
       // 方程曲线（第十版 Beta 3）：F(x, y) = G(x, y) 形式的隐函数，例如圆、椭圆、双曲线。
       // 画的是 F − G = 0 的整条曲线，缩放平移后跟着延伸，不用拆成几段 y = ±√… 的函数。
       // 旧的函数图允许把 y 当作参数；只有隐式方程需要保留 y 作为纵坐标。
-      if ((raw.equations || []).length && names.includes('y')) throw new Error('方程曲线的参数不能叫 y');
-      const equations = (raw.equations || []).map((e, i) => {
+      if (equationSpecs.length && names.includes('y')) throw new Error('方程曲线的参数不能叫 y');
+      const equations = equationSpecs.map((e, i) => {
         const what = '第 ' + (i + 1) + ' 个方程';
         if (!e || typeof e.expr !== 'string') throw new Error(what + '缺少 expr');
-        const sides = e.expr.split('=');
+        const sides = e.expr.split(/[=＝]/);
         if (sides.length !== 2 || !sides[0].trim() || !sides[1].trim()) throw new Error(what + '要写成"左边 = 右边"，只能有一个等号');
         const withY = names.concat(['y']);
         const left = compileExpression(sides[0], withY);
@@ -689,6 +698,12 @@
 
       const xRange = raw.xRange ? toRange(raw.xRange, 'xRange') : [-10, 10];
       const yRange = raw.yRange ? toRange(raw.yRange, 'yRange') : autoYRange(functions, points, segments, xRange);
+      // 隐式方程不能靠 y=f(x) 的采样确定范围。至少沿用横轴跨度，避免原点、焦点、
+      // 渐近线等辅助元素把默认纵轴压成很窄的一条，裁掉圆锥曲线的主体。
+      if (!raw.yRange && equations.length) {
+        yRange[0] = Math.min(yRange[0], xRange[0]);
+        yRange[1] = Math.max(yRange[1], xRange[1]);
+      }
 
       return {
         ok: true,

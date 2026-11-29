@@ -28,16 +28,17 @@ function setup() {
           unitY: 20,
           getBoundingBox: () => options.boundingbox,
           create(type, parents, attributes) {
-            calls.push({ type, parents, attributes });
             let coordinates = parents;
-            return {
-              visProp: { visible: !!attributes.visible },
+            const element = {
+              visProp: { visible: attributes.visible !== false },
               X: () => typeof coordinates[0] === 'function' ? coordinates[0]() : coordinates[0],
               Y: () => typeof coordinates[1] === 'function' ? coordinates[1]() : coordinates[1],
               setPosition(_, next) { coordinates = next; },
-              setAttribute() {},
+              setAttribute(next) { Object.assign(this.visProp, next); },
               on() {},
             };
+            calls.push({ type, parents, attributes, element });
+            return element;
           },
           on() {},
           update() {},
@@ -60,6 +61,74 @@ function assertPlainText(attributes) {
 }
 
 const context = { state: null, setState() {}, renderInline: (text) => text };
+
+test('圆锥曲线和竖直线使用完整隐式方程绘制，图例独立控制显隐', () => {
+  const page = setup();
+  const parsed = core.parseGraphSpec(JSON.stringify({
+    functions: [{ expr: 'x^2+y^2=4', label: '圆', domain: [-1, 1] }, { expr: 'x', label: '直线' }],
+    equations: [
+      { expr: 'x^2/9+y^2/4=1', label: '椭圆' },
+      { expr: 'x^2/4-y^2/9=1', label: '双曲线', dashed: true },
+      { expr: 'y^2=4x', label: '抛物线' },
+      { expr: 'x=2', label },
+    ],
+  }));
+  assert.equal(parsed.ok, true, parsed.error);
+  page.definitions.graph.draw(page.root, parsed.value, context);
+  const curves = page.calls.filter(call => call.type === 'implicitcurve');
+  assert.equal(curves.length, 5);
+  assert.equal(page.calls.filter(call => call.type === 'functiongraph').length, 1);
+  // 只传方程，不把当前视野或误附的 domain 固定成曲线的边界。
+  curves.forEach(call => assert.equal(call.parents.length, 1));
+  assert.equal(curves[0].parents[0](0, 2), 0);
+  assert.equal(curves[1].parents[0](-2, 0), 0);
+  assert.equal(curves[2].parents[0](1, -2), 0);
+  assert.equal(curves[3].parents[0](2, 9), 0);
+  assert.equal(curves[4].parents[0](-2, 0), 0);
+  assert.equal(curves[1].attributes.dash, 2);
+  const buttons = page.root.querySelectorAll('.graph-legend-item');
+  assert.deepEqual(buttons.map(button => button.textContent), ['直线', '椭圆', '双曲线', '抛物线', label, '圆']);
+  buttons[2].click();
+  assert.equal(curves[1].element.visProp.visible, false);
+  assert.equal(buttons[2].getAttribute('aria-pressed'), 'false');
+  assert.equal(curves[0].element.visProp.visible, true);
+  buttons[2].click();
+  assert.equal(curves[1].element.visProp.visible, true);
+});
+
+test('方程曲线恢复参数后可拖动、保存和复位', () => {
+  const page = setup();
+  const parsed = core.parseGraphSpec(JSON.stringify({
+    xRange: [-5, 5], yRange: [-5, 5],
+    params: [{ name: 'a', min: 1, max: 4, value: 2 }],
+    equations: [{ expr: 'x^2+y^2=a^2' }],
+    points: [{ x: 'a', y: 0, label: '右顶点' }],
+    readouts: [{ label: '半径', value: 'a' }],
+    formula: 'x^2+y^2={a}^2',
+  }));
+  assert.equal(parsed.ok, true, parsed.error);
+  const states = [];
+  page.definitions.graph.draw(page.root, parsed.value, { ...context, state: { a: 3 }, setState: state => states.push(state) });
+  const equation = page.calls.find(call => call.type === 'implicitcurve').parents[0];
+  const point = page.calls.find(call => call.type === 'point' && call.attributes.withLabel).element;
+  const slider = page.root.querySelector('input');
+  assert.equal(equation(0, 3), 0);
+  assert.equal(point.X(), 3);
+  assert.equal(slider.value, '3');
+  slider.value = '4';
+  slider.dispatchEvent({ type: 'input' });
+  assert.equal(equation(0, -4), 0);
+  assert.equal(point.X(), 4);
+  assert.equal(page.root.querySelector('.graph-readout-value').textContent, '4');
+  assert.equal(page.root.querySelector('.graph-formula').textContent, 'x^2+y^2=4^2');
+  slider.dispatchEvent({ type: 'change' });
+  assert.equal(states[0].a, 4);
+  page.root.querySelector('.graph-reset').click();
+  assert.equal(equation(-2, 0), 0);
+  assert.equal(point.X(), 2);
+  assert.equal(states[1], null);
+  assert.equal(slider.value, '2');
+});
 
 test('坐标图实际绘制点和线段时将 JSXGraph 标签转为纯文本', () => {
   const page = setup();
