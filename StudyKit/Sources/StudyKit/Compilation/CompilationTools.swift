@@ -116,8 +116,8 @@ public enum CompilationTools {
 
     static let makePDF = ToolDefinition(
         name: Name.makePDF.rawValue,
-        description: "按定好的顺序生成 PDF。调用后这一步就结束了。",
-        parameters: object(["include_answers": ["type": "boolean", "description": "PDF 里附不附答案和解析"]], required: ["include_answers"])
+        description: "按定好的顺序生成 PDF。是否附答案使用用户在 App 中的设置，默认附答案；缺失答案会由 App 补全。调用后这一步就结束了。",
+        parameters: object([:], required: [])
     )
 
     public static let listingTools = [searchWeb, readPage, submitPapers]
@@ -216,7 +216,7 @@ public enum CompilationTools {
             model: model,
             systemPrompt: """
             你是一名教研员，正在整理一份考试题汇编。题目已经取好了，不要改题目内容。
-            先调用 arrange 定汇编标题和题目顺序：题目多、知识点不同时按知识点分组（组名简短，例如"有机合成路线"），否则按年份从新到旧排；同一份试卷的题按题号排。然后调用 make_pdf 生成 PDF，一般附答案和解析。
+            先调用 arrange 定汇编标题和题目顺序：题目多、知识点不同时按知识点分组（组名简短，例如"有机合成路线"），否则按年份从新到旧排；同一份试卷的题按题号排。然后调用 make_pdf 生成 PDF。是否附答案和解析使用用户在 App 中的设置，缺失答案会自动补全，不要因为没有现成答案而关闭附录。
             """,
             messages: [ChatMessage(role: .user, text: "要求：\(request)\n现在的标题：\(title)\n共 \(items.count) 题：\n\(list)")],
             reasoningEffort: reasoningEffort,

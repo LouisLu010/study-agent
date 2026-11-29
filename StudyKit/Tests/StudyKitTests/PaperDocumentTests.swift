@@ -48,11 +48,11 @@ import Testing
         <p>（1）说明原因。</p>
         """, url: url)
         #expect(document.blocks.count == 3)
-        #expect(document.blocks[1].text.contains("H2O"))
+        #expect(document.blocks[1].text.contains("H_{2}O"))
         #expect(document.blocks[1].text.contains("[图]"))
         let result = try document.extract(startID: "B1", endID: "B3").get()
         #expect(result.content.contains("| 物质 | 结构 |"))
-        #expect(result.content.contains("H$_{2}$O"))
+        #expect(result.content.contains("H${}_{2}$O"))
         #expect(result.content.contains("![](sa-image:0 \"w=20,h=10\")"))
         #expect(result.imageURLs == ["https://img.example.com/a.png"])
     }

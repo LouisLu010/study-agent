@@ -89,20 +89,21 @@ test('关闭答案选项时仅打印题目', () => {
   assert.ok(!root.textContent.includes('已有答案'));
 });
 
-test('整份没有有效答案时不产生空附录', () => {
+test('有题目但答案缺失时保留附录占位，不静默隐藏', () => {
   for (const questions of [[], [
     { label: 'A', content: '题干甲', answer: '' },
     { label: 'B', content: '题干乙', answer: ' \n\t ' },
     { label: 'C', content: '题干丙' },
   ]]) {
     const { root } = printPage({ title: '题目', includeAnswers: true, questions });
-    assert.equal(root.querySelector('.print-answers'), null);
+    assert.equal(root.querySelectorAll('.print-answer').length, questions.length);
     assert.equal(root.querySelectorAll('.print-question').length, questions.length);
   }
 });
 
 test('打印接口等题目与末尾答案中的图片都加载结束才返回排版高度', async () => {
   const page = createBrowser(['renderer.js', 'print.js']);
+  page.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
   let finished = false;
   const rendering = page.window.StudyRenderer.renderPrint({
     title: '图题', includeAnswers: true,
@@ -111,10 +112,57 @@ test('打印接口等题目与末尾答案中的图片都加载结束才返回�
   const images = page.root.querySelectorAll('img');
   assert.equal(images.length, 2);
   assert.ok(page.document.body.classList.contains('print'));
+  images[0].complete = true;
+  images[0].naturalWidth = 200;
   images[0].dispatchEvent({ type: 'load' });
   await new Promise(setImmediate);
   assert.equal(finished, false);
+  images[1].complete = true;
+  images[1].naturalWidth = 200;
   images[1].dispatchEvent({ type: 'load' });
   assert.ok(await rendering > 0);
   assert.equal(finished, true);
+});
+
+test('打印等待公式字体加载完成再测量', async () => {
+  const page = createBrowser(['renderer.js', 'print.js']);
+  page.window.requestAnimationFrame = (callback) => setTimeout(callback, 0);
+  let loaded;
+  let laidOut = false;
+  page.root.getBoundingClientRect = () => { laidOut = true; return { height: 100 }; };
+  const ready = new Promise((resolve) => { loaded = resolve; });
+  page.document.fonts = { get ready() { assert.equal(laidOut, true); return ready; } };
+  let finished = false;
+  const rendering = page.window.StudyRenderer.renderPrint({ questions: [{ content: '$x^{2}$' }] })
+    .then(() => { finished = true; });
+  await new Promise(setImmediate);
+  assert.equal(finished, false);
+  loaded();
+  await rendering;
+  assert.equal(finished, true);
+});
+
+test('错误 LaTeX、缺失答案和坏图不能导出为成功文档', async () => {
+  const page = createBrowser(['renderer.js', 'print.js']);
+  page.window.katex = katex;
+  await assert.rejects(page.window.StudyRenderer.renderPrint({ questions: [{ content: '$\\badcommand{2}$' }] }), /LaTeX/);
+  await assert.rejects(page.window.StudyRenderer.renderPrint({ includeAnswers: true, questions: [{ content: '题目' }] }), /答案尚未补齐/);
+  const rendering = page.window.StudyRenderer.renderPrint({ questions: [{ content: '![](sa-asset:missing)' }] });
+  const rejection = assert.rejects(rendering, /图片未能完整加载/);
+  const img = page.root.querySelector('img');
+  img.complete = true;
+  img.naturalWidth = 0;
+  img.dispatchEvent({ type: 'error' });
+  await rejection;
+});
+
+test('圆锥曲线的平方、下标和分式分别进入 KaTeX', () => {
+  const { root } = printPage({
+    title: '圆锥曲线', includeAnswers: true,
+    questions: [{ content: '椭圆 $\\frac{x^{2}}{4}+\\frac{y^{2}}{9}=1$ 的焦点为 $F_{1}$、$F_{2}$。',
+      answer: '$c=\\sqrt{9-4}=\\sqrt{5}$，焦点为 $(0,\\pm\\sqrt{5})$。', answerLabel: 'AI 解析' }],
+  });
+  assert.equal(root.querySelector('.katex-error'), null);
+  assert.equal(root.querySelectorAll('.katex').length, 5);
+  assert.ok(root.querySelector('.print-question').querySelector('.sa-math').getAttribute('data-tex').includes('x^{2}'));
 });

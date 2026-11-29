@@ -47,7 +47,7 @@ private final class BatchCollectorService: ChatService, @unchecked Sendable {
             items.append([
                 "id": .string(id), "is_question": .bool(!question.isEmpty),
                 "question": .array(question.map(JSONValue.string)),
-                "answer": .array((question.isEmpty ? [] : answer).map(JSONValue.string)), "note": "测试保留原块",
+                "answer": .array((question.isEmpty ? [] : answer).map(JSONValue.string)), "format_edits": [], "note": "测试保留原块",
             ])
         }
         return JSONValue.object(["items": .array(items)]).jsonString
@@ -151,7 +151,7 @@ private final class BatchCollectorFixture {
         JSONValue.object(["items": .array([[
             "id": .string(candidate.id), "is_question": .bool(isQuestion),
             "question": .array(question.map(JSONValue.string)), "answer": .array(answer.map(JSONValue.string)),
-            "note": .string(isQuestion ? "已核实并保留原题" : "仅为网页导航与广告，不是题目"),
+            "format_edits": [], "note": .string(isQuestion ? "已核实并保留原题" : "仅为网页导航与广告，不是题目"),
         ]])]).jsonString
     }
 

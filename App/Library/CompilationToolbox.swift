@@ -389,7 +389,7 @@ final class CompilationToolbox {
     }
 
     private func makePDF(_ input: JSONValue) -> Step {
-        compilation.includeAnswers = input["include_answers"]?.boolValue ?? true
+        // 是否附答案由用户的开关决定，模型不能因网站没答案而把附录关闭。
         pdfRequested = true
         try? context.save()
         return Step(outcome: ToolLoop.Outcome(["ok": true], stop: true))

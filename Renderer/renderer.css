@@ -738,7 +738,7 @@ body.can-repair .sa-repair { display: inline-block; }
 }
 
 /* ---------- 汇编 PDF ---------- */
-body.print { color: #000; background: #fff; font: 11pt/1.65 -apple-system, "PingFang SC", sans-serif; color-scheme: light; }
+body.print { color: #000; background: #fff; font: 11pt/1.65 "PingFang SC", "Heiti SC", -apple-system, sans-serif; color-scheme: light; }
 body.print a { color: #000; }
 .print-title { font-size: 18pt; text-align: center; margin: 0 0 4pt; }
 .print-subtitle { text-align: center; color: #555; font-size: 9pt; margin: 0 0 14pt; }
@@ -757,4 +757,6 @@ body.print th { background: none; white-space: normal; }
 body.print h2 { border-bottom: 0; padding-bottom: 0; }
 body.print blockquote { background: none; border-radius: 0; padding: 0 0 0 8pt; border-left: 1.5pt solid #999; color: #333; }
 body.print .math-block { background: none; padding: 0; }
+body.print .math-block, body.print .katex-display { overflow: visible; break-inside: avoid; page-break-inside: avoid; }
+body.print .sa-math { cursor: default; }
 body.print td, body.print th { border: 0.5pt solid #666; padding: 2pt 5pt; }

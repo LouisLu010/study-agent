@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import StudyKit
 import SwiftData
@@ -108,7 +109,7 @@ private final class QuestionReviewerFixture {
             "id": .string(candidate.id), "is_question": .bool(isQuestion),
             "question": .array((question ?? candidate.blocks.filter { $0.origin == .question }.map(\.id)).map(JSONValue.string)),
             "answer": .array((answer ?? candidate.blocks.filter { $0.origin == .answer }.map(\.id)).map(JSONValue.string)),
-            "note": .string(note),
+            "format_edits": [], "note": .string(note),
         ]
     }
 
@@ -152,6 +153,40 @@ private final class QuestionReviewerFixture {
         question.answer = "反应条件。"
         #expect(!CompilationQuestionReviewer.hasCurrentReview(question))
         #expect(service.requests.count == 1)
+    }
+
+    @Test func explicitFormatCheckCanRecheckPreviouslyCachedQuestion() async throws {
+        let fixture = try QuestionReviewerFixture()
+        let question = fixture.question()
+        CompilationQuestionReviewer.markReviewed(question)
+        let service = QuestionReviewerService([response([item(candidate(question))])])
+        let reviewer = fixture.reviewer(service)
+        try await reviewer.ensureReviewed([question])
+        #expect(service.requests.isEmpty)
+        try await reviewer.ensureReviewed([question], force: true)
+        #expect(service.requests.count == 1)
+        #expect(CompilationQuestionReviewer.isReviewed(question))
+    }
+
+    @Test func legacyReviewIsUpgradedAndFormattingIsSavedWithoutChangingSiteAttribution() async throws {
+        let fixture = try QuestionReviewerFixture()
+        let question = fixture.question("椭圆 x²/4+y²/9=1。", answer: "原网站答案")
+        question.answerKind = .site
+        question.answerSite = "数学题库"
+        let oldInput = ["1", question.content, question.answer].map { "\($0.utf8.count):\($0)" }.joined()
+        question.reviewFingerprint = SHA256.hash(data: Data(oldInput.utf8)).map { String(format: "%02x", $0) }.joined()
+        #expect(!CompilationQuestionReviewer.hasCurrentReview(question))
+        let input = candidate(question)
+        var fields = item(input).objectValue!
+        fields["format_edits"] = [["block_id": .string(input.blocks[0].id), "original": "x²/4+y²/9=1", "replacement": #"$\frac{x^{2}}{4}+\frac{y^{2}}{9}=1$"#]]
+        let service = QuestionReviewerService([response([.object(fields)])])
+        let reviewer = fixture.reviewer(service)
+        try await reviewer.ensureReviewed([question])
+        try await reviewer.ensureReviewed([question])
+        #expect(service.requests.count == 1)
+        #expect(question.content == #"椭圆 $\frac{x^{2}}{4}+\frac{y^{2}}{9}=1$。"#)
+        #expect(question.answer == "原网站答案" && question.answerKind == .site && question.answerSite == "数学题库")
+        #expect(CompilationQuestionReviewer.isReviewed(question))
     }
 
     @Test func rejectionIsCachedWithoutDeletingTheOriginalQuestionOrImage() async throws {

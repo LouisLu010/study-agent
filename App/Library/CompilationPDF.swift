@@ -24,9 +24,13 @@ enum CompilationPDF {
 
     enum GenerationError: LocalizedError, Equatable {
         case contentChanged
+        case missingAnswers
 
         var errorDescription: String? {
-            "排版期间汇编内容发生了变化，请重新生成 PDF。"
+            switch self {
+            case .contentChanged: "排版期间汇编内容发生了变化，请重新生成 PDF。"
+            case .missingAnswers: "答案尚未补齐，请重新生成并等待补全，或关闭附答案选项。"
+            }
         }
     }
 
@@ -63,6 +67,8 @@ enum CompilationPDF {
 
     /// 渲染使用固定快照，发布前还要确认当前汇编与它一致。
     static func make(_ document: Document) async throws -> Data {
+        guard !document.includeAnswers || document.questions.allSatisfy({ !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        else { throw GenerationError.missingAnswers }
         let json = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
 
         let configuration = WKWebViewConfiguration()
@@ -94,6 +100,7 @@ enum CompilationPDF {
             arguments: ["doc": json],
             contentWorld: .page
         )
+        try Task.checkCancellation()
         if let height = (height as? NSNumber)?.doubleValue, height > 0 {
             webView.frame.size.height = height
         }

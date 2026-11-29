@@ -107,7 +107,14 @@ public enum HTMLDocument {
             if skippedTags.contains(name) {
                 // 跳到对应的结束标签。
                 let endTag = Array("</\(name)".utf8)
-                i = findCaseInsensitive(endTag, in: bytes, from: i).map { start in
+                let end = findCaseInsensitive(endTag, in: bytes, from: i)
+                // MathJax 的 TeX 脚本只是公式数据，不执行；其他脚本仍全部丢弃。
+                if name == "script", attributes["type"]?.hasPrefix("math/tex") == true, let end {
+                    let formula = HTMLNode(kind: .element(name), attributes: attributes, parent: current)
+                    formula.append(HTMLNode(kind: .text(decodeEntities(String(decoding: bytes[i..<end], as: UTF8.self))), parent: formula))
+                    current.append(formula)
+                }
+                i = end.map { start in
                     (bytes[start...].firstIndex(of: UInt8(ascii: ">")) ?? bytes.count - 1) + 1
                 } ?? bytes.count
                 textStart = i
