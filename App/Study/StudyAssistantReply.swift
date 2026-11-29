@@ -12,10 +12,15 @@ final class StudyAssistantReply {
     private let rate: Double
     private let onActivity: @MainActor (String) -> Void
     private let onProgress: @MainActor () -> Void
+    private let allowsChanges: Bool
     private var outputCount = 0
     private var startsNewTurn = false
+    private var pendingText = ""
+    private var pendingReasoning = ""
+    private var publishedOnce = false
 
     init(reply: Message, context: ModelContext, conversationID: UUID, price: ModelPrice?, rate: Double,
+         replaying: Bool = false,
          hiddenIDs: @escaping @MainActor () -> Set<PersistentIdentifier> = { [] },
          onActivity: @escaping @MainActor (String) -> Void = { _ in },
          onProgress: @escaping @MainActor () -> Void = {}) {
@@ -24,23 +29,39 @@ final class StudyAssistantReply {
         self.rate = rate
         self.onActivity = onActivity
         self.onProgress = onProgress
+        let changes = reply.conversation.flatMap { try? StudyAssistantChange.history(in: $0) } ?? []
+        allowsChanges = !replaying || !changes.contains(where: { $0.replyID == reply.id })
         toolbox = StudyAssistantToolbox(context: context, conversationID: conversationID,
-                                        references: reply.studyReferences, hiddenIDs: hiddenIDs)
+                                        references: reply.studyReferences, replyID: reply.id, modelName: reply.modelName,
+                                        allowsChanges: allowsChanges, hiddenIDs: hiddenIDs)
     }
 
     /// false 表示到达本轮内容长度上限，已保留当前内容。
     func run(service: any ChatService, request: ChatRequest) async throws -> Bool {
         let prefix = reply.content
         onActivity("正在查找学习内容…")
-        defer { reply.studyReferences = toolbox.references }
+        // 固定间隔发布，不随每个 token 重新排版；停止、异常和尾包都会立即刷新。
+        let publisher = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(100)) }
+                catch { return }
+                self?.flush()
+            }
+        }
+        defer {
+            publisher.cancel()
+            flush()
+            reply.studyReferences = toolbox.references
+        }
         do {
             let result = try await ToolLoop(maxCalls: nil).run(
-                service: service, request: StudyAssistantTools.prepare(request),
+                service: service, request: StudyAssistantTools.prepare(request, allowsChanges: allowsChanges),
                 onEvent: { event in try await self.receive(event) },
                 onUsage: { usage in await self.record(usage) },
                 execute: { call in try await self.execute(call) }
             )
             try Task.checkCancellation()
+            flush()
             if case let .answered(answer) = result.ending {
                 guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw StudyAssistantTools.ArgumentError("模型没有给出回答，请重试或换一个模型。")
@@ -70,19 +91,21 @@ final class StudyAssistantReply {
         switch event {
         case let .text(delta):
             if startsNewTurn && !delta.isEmpty {
-                if !reply.content.isEmpty { reply.content += "\n\n" }
+                if !reply.content.isEmpty || !pendingText.isEmpty { pendingText += "\n\n" }
                 startsNewTurn = false
             }
-            reply.content += delta
-        case let .reasoning(delta): reply.reasoning += delta
+            pendingText += delta
+        case let .reasoning(delta): pendingReasoning += delta
         default: break
         }
-        onProgress()
+        if !publishedOnce { flush() }
     }
 
     private func execute(_ call: ToolCall) async throws -> ToolLoop.Outcome {
         startsNewTurn = true
-        onActivity(call.name == "search_study_records" ? "正在查找学习内容…" : "正在阅读原记录…")
+        flush()
+        let isRead = StudyAssistantTools.readOnlyTools.contains { $0.name == call.name }
+        onActivity(isRead ? "正在查阅学习内容…" : "正在保存修改…")
         let result = try await toolbox.execute(call)
         reply.studyReferences = toolbox.references
         onActivity("正在整理回答…")
@@ -102,6 +125,15 @@ final class StudyAssistantReply {
     }
 
     private func append(_ text: String) {
+        flush()
         reply.content += (reply.content.isEmpty ? "" : "\n\n") + text
+    }
+
+    private func flush() {
+        guard !pendingText.isEmpty || !pendingReasoning.isEmpty else { return }
+        if !pendingText.isEmpty { reply.content += pendingText; pendingText = "" }
+        if !pendingReasoning.isEmpty { reply.reasoning += pendingReasoning; pendingReasoning = "" }
+        publishedOnce = true
+        onProgress()
     }
 }

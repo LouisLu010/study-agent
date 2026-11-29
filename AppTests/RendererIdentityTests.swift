@@ -6,6 +6,28 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct RendererIdentityTests {
+    @Test func longStreamingReplyCoalescesUpdatesAndRendersTheLastChunk() async throws {
+        let messageID = UUID()
+        let page = try RendererTestPage(messageID: messageID, content: "开始阅读", isStreaming: true)
+        defer { page.close() }
+        try await page.waitForText("开始阅读")
+        page.holdRenderCompletions()
+        var content = "开始阅读\n\n"
+        page.update(messageID: messageID, content: content + "第一段", isStreaming: true)
+        try await page.waitForHeldRenderCompletions(1)
+        let requests = page.renderRequestCount
+        for index in 0..<200 {
+            content += "\n\n### 第 \(index) 项\n\n定义域、导数与单调性：$f'(x) < 0$。"
+            page.update(messageID: messageID, content: content, isStreaming: true)
+        }
+        #expect(page.renderRequestCount == requests)
+        content += "\n\n完整长回复末尾。"
+        page.update(messageID: messageID, content: content)
+        page.releaseRenderCompletions()
+        try await page.waitForText("完整长回复末尾。")
+        #expect(page.renderRequestCount <= requests + 2)
+    }
+
     @Test func changingMessageReloadsRendererAndClearsQuizAnswer() async throws {
         let firstID = UUID()
         let page = try RendererTestPage(

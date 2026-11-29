@@ -80,6 +80,8 @@ struct StudyReferenceSheet: View {
         case let .card(value): ConceptCardPopup(startID: value.id)
         case let .compilation(value): CompilationDetailView(compilation: value)
         case let .question(value): ExamQuestionDetailView(question: value)
+        case let .note(value): ResearchNoteDetailView(note: value)
+        case let .canvas(value): StudyCanvasView(canvas: value)
         }
     }
 }

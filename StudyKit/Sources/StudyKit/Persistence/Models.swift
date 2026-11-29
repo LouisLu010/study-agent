@@ -109,8 +109,10 @@ public final class Conversation {
     public var personaID: String = ""
     /// 输入框旁的"联网"开关，按会话记住。模型不支持联网搜索时不生效。
     public var webSearchEnabled: Bool = false
-    /// 第十一版：这个会话可用只读工具查找本机学习内容。
+    /// 学习助手会话可查找并按用户要求整理本机学习内容。
     public var isStudyAssistant: Bool = false
+    /// 实际操作的撤销记录独立于回答版本，重新生成或编辑消息不会丢失已保存的操作。
+    @Attribute(.externalStorage) public var assistantChangesData: Data?
     /// 从画布提问产生的会话，删除画布不删除会话。
     public var sourceCanvasID: UUID?
     public var createdAt: Date = Date()

@@ -73,6 +73,9 @@ struct ChatView: View {
                                 : AnyTransition.opacity
                         )
                     }
+                    if conversation.isStudyAssistant {
+                        StudyAssistantChangesView(conversation: conversation, isGenerating: isGenerating)
+                    }
                 }
                 .padding()
                 .frame(maxWidth: 820)

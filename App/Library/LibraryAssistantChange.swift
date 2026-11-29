@@ -4,8 +4,8 @@ import SwiftData
 
 /// 资料助手操作前后的值快照；保留原始存储字段，避免来源 JSON 或未知枚举值被重新编码。
 @MainActor
-struct LibraryAssistantSnapshot: Equatable {
-    fileprivate struct Card: Equatable, Sendable {
+struct LibraryAssistantSnapshot: Equatable, Codable {
+    fileprivate struct Card: Equatable, Codable, Sendable {
         let id: UUID
         let createdAt: Date
         let updatedAt: Date
@@ -60,7 +60,7 @@ struct LibraryAssistantSnapshot: Equatable {
         }
     }
 
-    fileprivate struct Note: Equatable, Sendable {
+    fileprivate struct Note: Equatable, Codable, Sendable {
         let id: UUID
         let createdAt: Date
         let updatedAt: Date
@@ -105,7 +105,7 @@ struct LibraryAssistantSnapshot: Equatable {
         }
     }
 
-    fileprivate struct Link: Equatable, Sendable {
+    fileprivate struct Link: Equatable, Codable, Sendable {
         let id: UUID
         let createdAt: Date
         let fromID: UUID?
@@ -189,7 +189,7 @@ struct LibraryAssistantSnapshot: Equatable {
 
 /// 单次工具操作的撤销记录。只恢复差异中的实体，不回放整份资料库。
 @MainActor
-struct LibraryAssistantChange: Identifiable {
+struct LibraryAssistantChange: Identifiable, Codable {
     enum UndoError: LocalizedError, Equatable {
         case changedSinceOperation
         case duplicateIdentity
@@ -202,7 +202,7 @@ struct LibraryAssistantChange: Identifiable {
         }
     }
 
-    let id = UUID()
+    let id: UUID
     let summary: String
     let changedCardIDs: Set<UUID>
     let changedNoteIDs: Set<UUID>
@@ -215,6 +215,7 @@ struct LibraryAssistantChange: Identifiable {
     private let expectedNotePresence: [UUID: Bool]
 
     init(before: LibraryAssistantSnapshot, after: LibraryAssistantSnapshot, summary: String) {
+        id = UUID()
         self.summary = summary
         changedCardIDs = Self.changedIDs(before.cards, after.cards)
         changedNoteIDs = Self.changedIDs(before.notes, after.notes)
@@ -243,7 +244,8 @@ struct LibraryAssistantChange: Identifiable {
     }
 
     /// 保存可注入，便于验证提交失败后不会留下部分恢复结果。
-    func undo(in context: ModelContext, persist: (ModelContext) throws -> Void) throws {
+    func undo(in context: ModelContext, persist: (ModelContext) throws -> Void,
+              afterApply: () throws -> Void = {}) throws {
         guard !isEmpty else { return }
         let current = try LibraryAssistantSnapshot(context: context)
         try validate(current)
@@ -286,6 +288,7 @@ struct LibraryAssistantChange: Identifiable {
                 original.apply(to: link)
             }
             // 一次提交包含新增、更新、删除；任何失败都恢复到撤销前保存的基线。
+            try afterApply()
             try persist(context)
         } catch {
             context.rollback()

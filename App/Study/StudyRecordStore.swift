@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import StudyKit
 import SwiftData
 
@@ -10,6 +11,8 @@ enum StudyRecord {
     case card(ConceptCard)
     case compilation(Compilation)
     case question(ExamQuestion)
+    case note(ResearchNote)
+    case canvas(StudyCanvas)
 
     var model: any PersistentModel {
         switch self {
@@ -18,6 +21,8 @@ enum StudyRecord {
         case let .card(value): value
         case let .compilation(value): value
         case let .question(value): value
+        case let .note(value): value
+        case let .canvas(value): value
         }
     }
 
@@ -28,6 +33,8 @@ enum StudyRecord {
         case .card: .card
         case .compilation: .compilation
         case .question: .question
+        case .note: .note
+        case .canvas: .canvas
         }
     }
 
@@ -38,6 +45,8 @@ enum StudyRecord {
         case let .card(value): value.id
         case let .compilation(value): value.id
         case let .question(value): value.id
+        case let .note(value): value.id
+        case let .canvas(value): value.id
         }
     }
 
@@ -48,25 +57,29 @@ enum StudyRecord {
         case let .card(value): value.title
         case let .compilation(value): value.title
         case let .question(value): value.label
+        case let .note(value): value.title
+        case let .canvas(value): value.title
         }
     }
 
     var subject: String {
         switch self {
-        case .conversation: ""
+        case .conversation, .canvas: ""
         case let .mistake(value): value.subjectRaw
         case let .card(value): value.subjectRaw
         case let .compilation(value): value.subjectRaw
         case let .question(value): value.compilation?.subjectRaw ?? ""
+        case let .note(value): value.subjectRaw
         }
     }
 
     var topic: String {
         switch self {
-        case .conversation, .compilation: ""
+        case .conversation, .compilation, .canvas: ""
         case let .mistake(value): value.topic
         case let .card(value): value.topic
         case let .question(value): value.groupName
+        case let .note(value): value.topic
         }
     }
 
@@ -77,6 +90,8 @@ enum StudyRecord {
         case let .card(value): value.updatedAt
         case let .compilation(value): value.updatedAt
         case let .question(value): value.createdAt
+        case let .note(value): value.updatedAt
+        case let .canvas(value): value.updatedAt
         }
     }
 
@@ -129,7 +144,61 @@ enum StudyRecord {
             出处：\(value.sourceURL)
             图片：\(value.images?.count ?? 0) 张，未读取图像。题干中的 sa-asset 引用仅用于 App 展示。
             """
+        case let .note(value):
+            return value.content + "\n\n" + value.sources.map { "\($0.title) \($0.url)" }.joined(separator: "\n")
+        case let .canvas(value):
+            return value.sortedItems.map { item in
+                "\(item.title)；id=\(item.id.uuidString)\n\(item.content)\n来源：\(item.sourceKindRaw) \(item.sourceRecordID?.uuidString ?? "")\n\(item.sourceLocation)"
+            }.joined(separator: "\n\n")
         }
+    }
+
+    /// 读取版本涵盖正文、分类及附件；别的窗口保存新内容后，旧授权不能再写入。
+    var revision: String {
+        var values = [kind.rawValue, id.uuidString, title, subject, topic, text, String(date.timeIntervalSince1970.bitPattern)]
+        switch self {
+        case let .conversation(value):
+            values.append(String(value.titleIsAutomatic))
+            for message in value.sortedMessages {
+                values += [message.id.uuidString, message.statusRaw, message.componentStateJSON]
+                values += message.imageData.map(Self.digest)
+            }
+        case let .mistake(value):
+            values += [value.solutionStateJSON] + value.imageData.map(Self.digest)
+            values += Self.imageRevisions(value.storedImages ?? [])
+        case let .question(value): values += Self.imageRevisions(value.images ?? [])
+        case let .note(value): values += [value.componentStateJSON, value.sourcesJSON]
+        case let .card(value): values += [value.sourcesJSON]
+        case let .canvas(value):
+            values += [String(value.zoom.bitPattern), String(value.offsetX.bitPattern), String(value.offsetY.bitPattern)]
+            values += value.sortedItems.map(Self.itemRevision)
+        case .compilation: break
+        }
+        if let context = model.modelContext {
+            values += StudyMaterialStore.referencedImages(in: text, context: context).map { image in
+                (image.assetID?.uuidString ?? "") + image.contentType + Self.digest(image.data)
+            }
+        }
+        return Self.digest((try? JSONEncoder().encode(values)) ?? Data())
+    }
+
+    static func itemRevision(_ item: CanvasItem) -> String {
+        let values = [item.id.uuidString, item.title, item.content, item.componentStateJSON,
+                      item.sourceKindRaw, item.sourceRecordID?.uuidString ?? "", item.sourceLocation,
+                      String(item.x.bitPattern), String(item.y.bitPattern),
+                      String(item.createdAt.timeIntervalSince1970.bitPattern),
+                      item.drawingData.map(digest) ?? ""] + imageRevisions(item.images ?? [])
+        return digest((try? JSONEncoder().encode(values)) ?? Data())
+    }
+
+    private static func imageRevisions(_ images: [StoredImage]) -> [String] {
+        images.sorted { $0.id.uuidString < $1.id.uuidString }.map {
+            $0.id.uuidString + $0.contentType + ($0.data.map(digest) ?? "missing")
+        }
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -142,6 +211,8 @@ enum StudyRecordStore {
         case .card: try context.fetch(FetchDescriptor<ConceptCard>()).map(StudyRecord.card)
         case .compilation: try context.fetch(FetchDescriptor<Compilation>()).map(StudyRecord.compilation)
         case .question: try context.fetch(FetchDescriptor<ExamQuestion>()).map(StudyRecord.question)
+        case .note: try context.fetch(FetchDescriptor<ResearchNote>()).map(StudyRecord.note)
+        case .canvas: try context.fetch(FetchDescriptor<StudyCanvas>()).map(StudyRecord.canvas)
         }
     }
 
@@ -157,6 +228,10 @@ enum StudyRecordStore {
             try context.fetch(FetchDescriptor<Compilation>(predicate: #Predicate { $0.id == id })).first.map(StudyRecord.compilation)
         case .question:
             try context.fetch(FetchDescriptor<ExamQuestion>(predicate: #Predicate { $0.id == id })).first.map(StudyRecord.question)
+        case .note:
+            try context.fetch(FetchDescriptor<ResearchNote>(predicate: #Predicate { $0.id == id })).first.map(StudyRecord.note)
+        case .canvas:
+            try context.fetch(FetchDescriptor<StudyCanvas>(predicate: #Predicate { $0.id == id })).first.map(StudyRecord.canvas)
         }
     }
 }

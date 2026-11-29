@@ -7,7 +7,7 @@ import XCTest
 import WebKit
 @testable import StudyAgent
 
-private final class StudyAssistantService: ChatService, @unchecked Sendable {
+final class StudyAssistantService: ChatService, @unchecked Sendable {
     enum Response: Sendable { case events([ChatStreamEvent]), failure(ChatServiceError), hold }
     private let lock = NSLock()
     private var captured: [ChatRequest] = []
@@ -39,14 +39,14 @@ private final class StudyAssistantService: ChatService, @unchecked Sendable {
     }
 }
 
-private func studyRead(kind: StudyRecordKind, id: UUID, offset: Int = 0, limit: Int = 8_000) -> ToolCall {
+func studyRead(kind: StudyRecordKind, id: UUID, offset: Int = 0, limit: Int = 8_000) -> ToolCall {
     let input: JSONValue = [
         "kind": .string(kind.rawValue), "id": .string(id.uuidString), "offset": .number(Double(offset)), "limit": .number(Double(limit)),
     ]
     return ToolCall(id: UUID().uuidString, name: "read_study_record", arguments: input.jsonString)
 }
 
-private func studySearch(kind: String = "", query: String = "", subject: String = "", since: String = "", offset: Int = 0, limit: Int = 20) -> ToolCall {
+func studySearch(kind: String = "", query: String = "", subject: String = "", since: String = "", offset: Int = 0, limit: Int = 20) -> ToolCall {
     let input: JSONValue = [
         "kind": .string(kind), "query": .string(query), "subject": .string(subject), "since": .string(since),
         "offset": .number(Double(offset)), "limit": .number(Double(limit)),
@@ -55,7 +55,7 @@ private func studySearch(kind: String = "", query: String = "", subject: String 
 }
 
 @MainActor
-private final class StudyAssistantFixture {
+final class StudyAssistantFixture {
     let container: ModelContainer
     let context: ModelContext
     let conversation: Conversation
@@ -65,6 +65,8 @@ private final class StudyAssistantFixture {
     let compilation: Compilation
     let question: ExamQuestion
     let model: ChatModel
+    let note: ResearchNote
+    let canvas: StudyCanvas
 
     init() throws {
         container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
@@ -107,6 +109,10 @@ private final class StudyAssistantFixture {
         question.sourceURL = "https://example.invalid/paper/1"
         context.insert(question)
         question.compilation = compilation
+        note = ResearchNote(title: "导数原资料", content: "函数与导数的关系。")
+        canvas = StudyCanvas(title: "导数专题")
+        context.insert(note)
+        context.insert(canvas)
         let date = Date(timeIntervalSince1970: 1_795_000_000)
         conversation.updatedAt = date
         card.updatedAt = date
@@ -134,18 +140,18 @@ private final class StudyAssistantFixture {
 
 @MainActor
 @Suite struct StudyAssistantToolboxTests {
-    @Test func searchesAllFiveKindsAndConversationBodiesWithStablePagination() async throws {
+    @Test func searchesAllSevenKindsAndConversationBodiesWithStablePagination() async throws {
         let fixture = try StudyAssistantFixture()
         let toolbox = fixture.toolbox()
         let first = try await toolbox.execute(studySearch(query: "导数", limit: 2))
         let page = try #require(JSONValue.parse(first.content))
-        #expect(page["total"]?.stringValue == "5")
+        #expect(page["total"]?.stringValue == "7")
         #expect(page["next_offset"]?.stringValue == "2")
         let second = try await toolbox.execute(studySearch(query: "导数", offset: 2, limit: 20))
         let rest = try #require(JSONValue.parse(second.content))
         let all = (page["records"]?.arrayValue ?? []) + (rest["records"]?.arrayValue ?? [])
         #expect(Set(all.compactMap { $0["kind"]?.stringValue }) == Set(StudyRecordKind.allCases.map(\.rawValue)))
-        #expect(Set(all.compactMap { $0["id"]?.stringValue }).count == 5)
+        #expect(Set(all.compactMap { $0["id"]?.stringValue }).count == 7)
         #expect(rest["next_offset"] == .null)
         #expect(toolbox.references.isEmpty)
         let empty = try await toolbox.execute(studySearch(query: "不存在的主题"))
@@ -204,7 +210,7 @@ private final class StudyAssistantFixture {
         await #expect(throws: StudyAssistantTools.ArgumentError.self) { try await toolbox.execute(studyRead(kind: .mistake, id: id)) }
         #expect(toolbox.references.isEmpty)
         let search = try await toolbox.execute(studySearch())
-        #expect(JSONValue.parse(search.content)?["total"]?.stringValue == "1")
+        #expect(JSONValue.parse(search.content)?["total"]?.stringValue == "3")
     }
 
     @Test func readingIsReadOnlyAndLimitsCombinedResultSize() async throws {
@@ -410,23 +416,24 @@ final class StudyAssistantPresentationTests: XCTestCase {
             }
             host.view.layoutIfNeeded()
             XCTAssertGreaterThan(host.view.bounds.width, 300)
-            // WKWebView 使用独立绘制层，drawHierarchy 不包含正文，需要单独截图合成。
-            var webImages: [(UIImage, CGRect)] = []
-            for webView in webViews(in: host.view) where webView.bounds.width > 0 && webView.bounds.height > 0 {
-                let image = try await webView.takeSnapshot(configuration: nil)
-                webImages.append((image, webView.convert(webView.bounds, to: host.view)))
-            }
             let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
                 host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
-                for (image, frame) in webImages { image.draw(in: frame) }
             }
             let attachment = XCTAttachment(image: image)
             attachment.name = name
             attachment.lifetime = .keepAlways
             add(attachment)
+            // 分别保存页面与正文，避免异步快照叠加后产生重影或错误缩放。
+            for (index, web) in webViews(in: host.view).enumerated() where web.bounds.width > 0 && web.bounds.height > 0 && web.bounds.height < 10_000 {
+                let attachment = XCTAttachment(image: try await web.takeSnapshot(configuration: nil))
+                attachment.name = "\(name)正文 \(index + 1)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
         }
 
         try await capture(NavigationStack { StudyAssistantHomeView() }, name: "学习助手入口")
+        try await capture(NavigationStack { ResearchNotesView() }, name: "资料页统一学习助手入口")
         let reply = fixture.reply()
         reply.content = "可以先复习导数符号与单调性的联系，再做一道原题。[资料1]"
         reply.status = .complete
@@ -434,6 +441,11 @@ final class StudyAssistantPresentationTests: XCTestCase {
         try fixture.context.save()
         try await capture(NavigationStack { ChatView(conversation: fixture.current) }, name: "学习助手回答与本地引用", style: .dark, expectedText: "可以先复习导数符号")
         try await capture(StudyReferenceSheet(reference: reply.studyReferences[0]), name: "打开知识卡原记录", expectedText: "函数严格递减")
+        _ = try await fixture.toolbox().execute(assistantCall("create_study_canvas", ["title": "助手创建的专题"] ))
+        reply.content += String(repeating: "\n\n### 复习要点\n\n检查定义域，再判断导数符号。公式：$f'(x) < 0$。", count: 80)
+        reply.content += "\n\n长回复末尾验证标记。"
+        try fixture.context.save()
+        try await capture(NavigationStack { ChatView(conversation: fixture.current) }, name: "长回复公式与持久化操作记录", expectedText: "长回复末尾验证标记")
         let missing = StudyReference(number: 2, kind: .mistake, recordID: UUID(), title: "已删除的错题")
         try await capture(StudyReferenceSheet(reference: missing), name: "原记录已删除")
         XCTAssertEqual(fixture.current.sortedMessages.count, 1)

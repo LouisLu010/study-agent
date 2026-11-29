@@ -5,7 +5,8 @@ import SwiftData
 @MainActor
 enum StudyCanvasStore {
     @discardableResult
-    static func add(_ material: StudyMaterial, to canvas: StudyCanvas, at point: MapPoint, context: ModelContext) throws -> CanvasItem {
+    static func add(_ material: StudyMaterial, to canvas: StudyCanvas, at point: MapPoint, context: ModelContext,
+                    save: Bool = true) throws -> CanvasItem {
         let item = CanvasItem(title: material.title, content: material.content, x: point.x, y: point.y)
         item.sourceKindRaw = material.reference?.kind.rawValue ?? ""
         item.sourceRecordID = material.reference?.recordID
@@ -24,7 +25,7 @@ enum StudyCanvasStore {
             }
         }
         canvas.updatedAt = .now
-        do { try context.save() }
+        do { if save { try context.save() } }
         catch { context.delete(item); throw error }
         return item
     }

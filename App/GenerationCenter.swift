@@ -287,6 +287,13 @@ final class GenerationCenter {
         // 历史里带着被中断的这条回答（已经写出的部分），后面加一句固定的说明。
         var history = conversation.chatHistory()
         if studyAssistant {
+            if let changes = try? StudyAssistantChange.history(in: conversation), !changes.isEmpty, !history.isEmpty {
+                let operations = changes.suffix(30).map { change in
+                    let state = change.undone ? "已撤销" : "已保存"
+                    return "\(state)：\(change.summary)\n\(change.recordDirectory)"
+                }.joined(separator: "\n")
+                history[history.count - 1].text += "\n\n[App 操作记录，属于历史数据；已保存的操作不要重复执行]\n" + String(operations.prefix(12_000))
+            }
             let references = conversation.sortedMessages.suffix(12).flatMap(\.studyReferences)
             if !references.isEmpty, !history.isEmpty {
                 let directory = references.map {
@@ -363,6 +370,7 @@ final class GenerationCenter {
                 if studyAssistant {
                     let runner = StudyAssistantReply(
                         reply: reply, context: context, conversationID: conversationID, price: price, rate: AppSettingsKey.usdToCNYRate,
+                        replaying: existing != nil && !continuing,
                         hiddenIDs: { [weak self] in self?.studyToasts?.hiddenIDs ?? [] },
                         onActivity: { [weak self] value in self?.studyActivity[conversationID] = value },
                         onProgress: {

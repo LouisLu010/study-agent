@@ -17,14 +17,7 @@ struct ResearchNotesView: View {
     @State private var mode = Mode.cards
     @State private var mapSubject: Subject?
     @State private var mapFocus: UUID?
-    @State private var assistant = LibraryAssistant()
-    @State private var panel: Panel?
     @State private var cleanupError: String?
-
-    private enum Panel: String, Identifiable {
-        case assistant
-        var id: String { rawValue }
-    }
 
     enum Mode: String, CaseIterable, Identifiable {
         case cards = "知识卡"
@@ -106,15 +99,12 @@ struct ResearchNotesView: View {
                 .frame(width: 200)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("资料助手", systemImage: "sparkles") {
+                Button("学习助手", systemImage: "sparkles") {
                     toasts.flush()
-                    panel = .assistant
+                    navigation.selection = .assistant
                 }
                 .accessibilityIdentifier("library-assistant-open")
             }
-        }
-        .sheet(item: $panel) { _ in
-            LibraryAssistantView(assistant: assistant)
         }
         .task {
             do { try ConceptCardStore.removeCardBasedOriginals(context: context) }

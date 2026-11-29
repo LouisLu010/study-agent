@@ -35,6 +35,18 @@ enum StudyMaterialStore {
         case let .card(value):
             // 知识卡可能沿用资料中的图片链接；仅复制正文实际引用的图片。
             material.images = referencedImages(in: value.content + value.example, context: context)
+        case let .note(value):
+            material.componentStateJSON = value.componentStateJSON
+            material.images = referencedImages(in: value.content, context: context)
+        case let .conversation(value):
+            let messages = value.sortedMessages.filter { $0.status != .streaming && $0.status != .failed }.map(message)
+            material.content = messages.map { copied in
+                return copied.location + "\n" + copied.content + (copied.componentStateJSON.isEmpty ? "" : "\n组件状态：\n" + copied.componentStateJSON)
+            }.joined(separator: "\n\n")
+            var seen: Set<UUID> = []
+            material.images = messages.flatMap(\.images).filter { image in
+                image.assetID.map { seen.insert($0).inserted } ?? true
+            }
         default: break
         }
         return material

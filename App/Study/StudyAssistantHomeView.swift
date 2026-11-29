@@ -5,8 +5,8 @@ import SwiftUI
 enum StudyAssistantExamples {
     static let prompts = [
         "找出我以前学过的导数内容，告诉我可以从哪里接着学。",
-        "分析我最近两周收录的数学错题，找出可能反复出现的问题，并引用原记录。",
-        "用我已有的化学知识卡和汇编，组织一次有机化学专题学习。",
+        "整理我的数学知识卡，统一分类并合并重复内容。",
+        "创建一个有机化学专题画布，把相关知识卡和错题放进去。",
     ]
 }
 
@@ -28,7 +28,7 @@ struct StudyAssistantHomeView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.l) {
                 Label("从你学过的内容开始", systemImage: "sparkles")
                     .font(.title2.bold())
-                Text("查找会话、分析错题，或用知识卡和汇编组织一次专题学习。回答会附上可打开的原记录。")
+                Text("查找会话与资料、整理知识卡、更新错题备注，或创建专题画布。回答附有原记录，修改可以撤销。")
                     .foregroundStyle(.secondary)
                 if models.isEmpty {
                     Button("先添加模型") { navigation.showsOnboarding = true }
