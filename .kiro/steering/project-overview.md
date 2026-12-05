@@ -44,7 +44,7 @@ iPhone / iPad 上的大模型学习聊天 App，SwiftUI，界面全是中文。�
 
 <spec-entry category="arch" keywords="学习画布,学习探索,1.3.0" date="2026-11-28" source="README.md:543">
 
-第十二至十六阶段进入 1.3.0 开发版：侧栏“学习画布”保存 `StudyCanvas` / `CanvasItem` 独立内容与图片，PencilKit 笔迹可继续编辑，选区提问产生带 `sourceCanvasID` 的会话。“学习探索”保存 `StudyInvestigation`，依次实现多解对照、知识缺口定位、条件探索、资料对照阅读。核心协议和校验在 StudyKit 的对应 Chat 文件，App 界面在 `App/Study/`；`InvestigationRunner` 控制生成、取消、用量与恢复，`InvestigationWorkflow` 从已保存快照组装请求。知识缺口分出题、作答、评估三步，改答使旧结论失效；条件探索在本机精确替换唯一条件；阅读证据按原文行号与引用逐字核对。保存知识卡要用户确认，`readingEvidenceData` 独立保留各次确认的材料快照，资料助手合并和撤销也要维护该字段。
+第十二至十六阶段进入 1.3.0 开发版：侧栏“学习画布”保存 `StudyCanvas` / `CanvasItem` 独立内容与图片，PencilKit 笔迹可继续编辑，选区提问产生带 `sourceCanvasID` 的会话。第十七版：卡片尺寸、空位摆放、双指缩放规则在 StudyKit 的 `CanvasLayout`，连线在 `CanvasLinks`（存在 `StudyCanvas.linksJSON`），手写层在 `StudyCanvas.inkData`（App 的 `CanvasInk.swift`）；提问后的回答卡是 `kindRaw == "answer"` 的 `CanvasItem`，界面在 `CanvasAnswerViews.swift`；各页面的"加入画布…"统一用 `CanvasDestinationSheet`，`AppNavigation.openCanvas` 打开画布并定位卡片。“学习探索”保存 `StudyInvestigation`，依次实现多解对照、知识缺口定位、条件探索、资料对照阅读。核心协议和校验在 StudyKit 的对应 Chat 文件，App 界面在 `App/Study/`；`InvestigationRunner` 控制生成、取消、用量与恢复，`InvestigationWorkflow` 从已保存快照组装请求。知识缺口分出题、作答、评估三步，改答使旧结论失效；条件探索在本机精确替换唯一条件；阅读证据按原文行号与引用逐字核对。保存知识卡要用户确认，`readingEvidenceData` 独立保留各次确认的材料快照，资料助手合并和撤销也要维护该字段。
 
 </spec-entry>
 

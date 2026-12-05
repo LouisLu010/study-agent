@@ -675,6 +675,14 @@ iPhone 与 iPad 的 iOS 26.3 模拟器展示检查已通过，包含真实曲线
 
 **不做**：卡片分组框、自动排列、把选中内容交给学习探索、导出整张画布，这些留到下一版。书写模式下不支持边写边平移。
 
+**实现**：尺寸、空位、双指缩放的换算和组件占位行放在 StudyKit 的 `CanvasLayout` / `CanvasLockedBlocks`，连线的读写和端点计算放在 `CanvasLinks`，都和界面无关，可以单独测试。`CanvasItem` 新增 `width`、`manualHeight`、`measuredHeight`、`kindRaw`、`answerConversationID`，`StudyCanvas` 新增 `linksJSON`、`inkData`。这些字段都有默认值，靠轻量迁移。各页面的"加入画布…"共用 `CanvasDestinationSheet`；`StudyCanvasStore.addPlaced` 负责找空位，学习助手也走它。整段会话加入时按消息拆开，撤销记录用新的 `addedMaterials`，一次撤掉全部。回答卡的界面在 `CanvasAnswerViews.swift`，手写层在 `CanvasInk.swift`。整理模式下，笔迹按视野渲染成一张图，停止平移 120 ms 后再重画。
+
+修了一个只在保存后才出现的问题：空画布的视野中心算出来是 -0.0，按位写进读取版本后，存进数据库再读出来变成 0，导致学习助手加入的卡撤销失败。现在坐标统一去掉 -0。
+
+CI 上 StudyKit、渲染器、App 测试和真机编译都通过。`LearningToolsPresentationTests`、`StudyAssistantPresentationTests` 这两个截图测试有时等不到 WebView 渲染完：改动前的提交上就失败过，重跑后通过。
+
+真机上还要检查：iPad 上 Apple Pencil 书写、手指不误写；双指缩放和拖卡、拖 WebView 里的滑块会不会抢手势；回答卡边生成边显示是否流畅；几十张卡时缩小到摘要模式的流畅度；转屏后手写层是否对齐。
+
 </spec-entry>
 
 ### 里程碑

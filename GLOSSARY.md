@@ -256,6 +256,19 @@ _Avoid_: 答案, 参考答案
 
 </spec-entry>
 
+<spec-entry category="coding" keywords="学习画布,回答卡,手写层,画布连线,第十七版" date="2026-11-30" source="StudyKit/Sources/StudyKit/Persistence/CanvasModels.swift:1">
+
+**回答卡 (Answer Card)**：在画布上提问后放在选中材料旁边的卡片，显示那次提问会话里最新的回答，生成完存一份正文在卡上。点"继续追问"进入会话。
+_Avoid_: 结果卡, AI 卡
+
+**手写层 (Ink Layer)**：盖在整张画布上的 PencilKit 笔迹，在"书写"模式下写，用来在卡片上圈画、批注。和单独一张的"手写"卡不同；卡片移动时，完全落在卡片上的笔迹跟着走。
+_Avoid_: 涂鸦层, 白板
+
+**画布连线 (Canvas Link)**：画布上两张卡之间带箭头的线，可以写标签（推出、对比、易混等）。只属于这张画布，和知识卡之间的"关联"无关。
+_Avoid_: 关联, 关系
+
+</spec-entry>
+
 **今天 (Today)**:
 打开 App 默认看到的页面，汇总今天要复习的错题、连续学习天数和最近的会话，也可以直接在这里提问，提问会新建一个会话。
 _Avoid_: 首页, 主页, 仪表盘, dashboard
