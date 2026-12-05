@@ -187,6 +187,14 @@ struct ChatView: View {
                 }
             }
         }
+        .toolbar {
+            // 从画布提问产生的会话：回到画布，定位到这次的回答卡（第十七版）。
+            if let canvasID = conversation.sourceCanvasID {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("回到画布", systemImage: "rectangle.3.group") { returnToCanvas(canvasID) }
+                }
+            }
+        }
         .sheet(item: $noteDraft) { request in
             NoteDraftSheet(request: request)
         }
@@ -217,6 +225,12 @@ struct ChatView: View {
                 perform { try generation.resend(message, newText: newText, in: conversation, context: context) }
             }
         }
+    }
+
+    private func returnToCanvas(_ canvasID: UUID) {
+        let conversationID: UUID? = conversation.id
+        let answer = try? context.fetch(FetchDescriptor<CanvasItem>(predicate: #Predicate { $0.answerConversationID == conversationID })).first
+        navigation.openCanvas(canvasID, item: answer?.id)
     }
 
     /// 滚到底。中间的回答滚进屏幕时才建出 WebView、量出真实高度，内容会跟着变长，

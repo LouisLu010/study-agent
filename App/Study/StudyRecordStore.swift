@@ -147,9 +147,13 @@ enum StudyRecord {
         case let .note(value):
             return value.content + "\n\n" + value.sources.map { "\($0.title) \($0.url)" }.joined(separator: "\n")
         case let .canvas(value):
-            return value.sortedItems.map { item in
+            let items = value.sortedItems
+            let cards = items.map { item in
                 "\(item.title)；id=\(item.id.uuidString)\n\(item.content)\n来源：\(item.sourceKindRaw) \(item.sourceRecordID?.uuidString ?? "")\n\(item.sourceLocation)"
             }.joined(separator: "\n\n")
+            // 连线也给学习助手看（第十七版），知道哪些卡是一起想的。
+            let links = CanvasLinks.describe(value.links, titles: Dictionary(items.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a }))
+            return links.isEmpty ? cards : cards + "\n\n连线：\n" + links
         }
     }
 

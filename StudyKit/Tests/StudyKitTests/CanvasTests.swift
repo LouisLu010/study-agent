@@ -90,6 +90,34 @@ import Testing
     }
 }
 
+@Suite struct CanvasLinkTests {
+    @Test func addingSkipsSelfLinksUpdatesDuplicatesAndRoundTrips() {
+        let a = UUID(), b = UUID(), c = UUID()
+        var links = CanvasLinks.adding(CanvasLink(fromID: a, toID: b, label: "  推出 "), to: [])
+        links = CanvasLinks.adding(CanvasLink(fromID: a, toID: a), to: links)
+        links = CanvasLinks.adding(CanvasLink(fromID: a, toID: b, label: "对比"), to: links)
+        links = CanvasLinks.adding(CanvasLink(fromID: b, toID: c, label: String(repeating: "长", count: 40)), to: links)
+        #expect(links.count == 2 && links[0].label == "对比" && links[1].label.count == CanvasLinks.maxLabelLength)
+        #expect(CanvasLinks.decode(CanvasLinks.encode(links)) == links)
+        #expect(CanvasLinks.decode("").isEmpty && CanvasLinks.decode("不是 JSON").isEmpty && CanvasLinks.encode([]).isEmpty)
+        #expect(CanvasLinks.pruned(links, keeping: [a, b]) == [links[0]])
+        let text = CanvasLinks.describe(links, titles: [a: "导数", b: "单调性"])
+        #expect(text == "「导数」→「单调性」（对比）")
+    }
+
+    @Test func endpointsSitOnCardEdges() throws {
+        let left = CanvasRect(center: MapPoint(x: 0, y: 0), width: 200, height: 100)
+        let right = CanvasRect(center: MapPoint(x: 400, y: 0), width: 200, height: 100)
+        let ends = try #require(CanvasLinks.endpoints(from: left, to: right))
+        #expect(ends.start == MapPoint(x: 100, y: 0) && ends.end == MapPoint(x: 300, y: 0))
+        let below = CanvasRect(center: MapPoint(x: 0, y: 300), width: 200, height: 100)
+        let down = try #require(CanvasLinks.endpoints(from: left, to: below))
+        #expect(down.start == MapPoint(x: 0, y: 50) && down.end == MapPoint(x: 0, y: 250))
+        let overlapping = CanvasLinks.endpoints(from: left, to: left) != nil
+        #expect(!overlapping)
+    }
+}
+
 @MainActor @Suite struct CanvasModelTests {
     @Test func persistsPositionDrawingStateAndCascadesOnlyOwnedContent() throws {
         let container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))

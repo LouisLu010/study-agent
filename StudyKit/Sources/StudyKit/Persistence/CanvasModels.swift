@@ -11,11 +11,18 @@ public final class StudyCanvas {
     public var zoom: Double = 1
     public var offsetX: Double = 0
     public var offsetY: Double = 0
+    /// 卡片之间的连线（第十七版），见 `CanvasLinks`。
+    public var linksJSON: String = ""
 
     @Relationship(deleteRule: .cascade, inverse: \CanvasItem.canvas)
     public var items: [CanvasItem]? = []
 
     public init(title: String) { self.title = title }
+
+    public var links: [CanvasLink] {
+        get { CanvasLinks.decode(linksJSON) }
+        set { linksJSON = CanvasLinks.encode(newValue) }
+    }
 
     public var sortedItems: [CanvasItem] {
         (items ?? []).filter { !$0.isDeleted }.sorted {
@@ -43,6 +50,10 @@ public final class CanvasItem {
     public var manualHeight: Double = 0
     /// 最近一次量到的正文高度。卡片不显示正文时（缩小、在屏幕外）也按它算大小。
     public var measuredHeight: Double = 0
+    /// 卡片种类：空字符串是普通内容，`answer` 是回答卡（第十七版）。
+    public var kindRaw: String = ""
+    /// 回答卡对应的会话。卡上显示这个会话里最新的回答，生成完把正文存一份在 `content` 里。
+    public var answerConversationID: UUID?
     public var canvas: StudyCanvas?
 
     @Relationship(deleteRule: .cascade, inverse: \StoredImage.canvasItem)
@@ -54,6 +65,8 @@ public final class CanvasItem {
         self.x = x
         self.y = y
     }
+
+    public var isAnswer: Bool { kindRaw == Self.answerKind }
 
     /// 卡片在画布上的宽高。
     public var size: (width: Double, height: Double) {
@@ -70,4 +83,8 @@ public final class CanvasItem {
         guard let kind = StudyRecordKind(rawValue: sourceKindRaw), let id = sourceRecordID else { return nil }
         return StudyReference(number: 1, kind: kind, recordID: id, title: title)
     }
+}
+
+extension CanvasItem {
+    public static let answerKind = "answer"
 }

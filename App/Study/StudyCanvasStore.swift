@@ -89,20 +89,70 @@ enum StudyCanvasStore {
     static func ask(_ question: String, selected: Set<UUID>, canvas: StudyCanvas, model: ChatModel,
                     context: ModelContext, generation: GenerationCenter) throws -> Conversation {
         let material = try self.question(question, selected: selected, canvas: canvas)
+        guard canvas.sortedItems.count < CanvasLayout.maxItems else { throw CanvasError.full }
         let conversation = Conversation(title: canvas.title)
         conversation.titleIsAutomatic = false
         conversation.sourceCanvasID = canvas.id
         context.insert(conversation)
         conversation.model = model
+        var answer: CanvasItem?
         do {
             try generation.send(material.text, images: material.images, in: conversation, context: context)
+            answer = try addAnswer(question: question, conversation: conversation, selected: selected, canvas: canvas, context: context)
             try context.save()
             return conversation
         } catch {
             generation.stop(conversation)
+            if let answer {
+                context.delete(answer)
+                pruneLinks(in: canvas)
+            }
             context.delete(conversation)
             try? context.save()
             throw error
         }
+    }
+
+    /// 提问后在选中材料右边放一张回答卡，并从每份材料连一条"提问"线过去（第十七版）。
+    @discardableResult
+    static func addAnswer(question: String, conversation: Conversation, selected: Set<UUID>, canvas: StudyCanvas,
+                          context: ModelContext) throws -> CanvasItem {
+        let sources = canvas.sortedItems.filter { selected.contains($0.id) }
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = "问：" + (trimmed.count > 24 ? String(trimmed.prefix(24)) + "…" : trimmed)
+        let size = CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 0)
+        let spot = CanvasLayout.spotBeside(sources.map(\.frame), width: size.width, height: size.height,
+                                           occupied: canvas.sortedItems.map(\.frame))
+        let item = try add(StudyMaterial(title: title, content: ""), to: canvas, at: spot, context: context, save: false)
+        item.kindRaw = CanvasItem.answerKind
+        item.answerConversationID = conversation.id
+        var links = canvas.links
+        for source in sources {
+            links = CanvasLinks.adding(CanvasLink(fromID: source.id, toID: item.id, label: CanvasLinks.questionLabel), to: links)
+        }
+        canvas.links = links
+        return item
+    }
+
+    /// 回答卡对应的会话里最新的那条回答。
+    static func latestReply(in conversation: Conversation) -> Message? {
+        conversation.sortedMessages.last { $0.role == .assistant }
+    }
+
+    /// 生成完把回答的正文和组件状态存一份在回答卡上，会话删了卡也还在。
+    static func snapshot(_ reply: Message, into item: CanvasItem) -> Bool {
+        guard reply.status != .streaming, !reply.content.isEmpty,
+              item.content != reply.content || item.componentStateJSON != reply.componentStateJSON else { return false }
+        item.content = reply.content
+        item.componentStateJSON = reply.componentStateJSON
+        return true
+    }
+
+    /// 删卡以后去掉连到它的线。
+    static func pruneLinks(in canvas: StudyCanvas) {
+        let ids = Set(canvas.sortedItems.map(\.id))
+        let links = canvas.links
+        let kept = CanvasLinks.pruned(links, keeping: ids)
+        if kept.count != links.count { canvas.links = kept }
     }
 }

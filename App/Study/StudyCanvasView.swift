@@ -70,10 +70,11 @@ struct StudyCanvasesView: View {
 }
 
 private enum CanvasSheet: Identifiable {
-    case material, text(CanvasItem?), drawing(CanvasItem?), ask, source(StudyReference), preview(CanvasItem)
+    case material, text(CanvasItem?), drawing(CanvasItem?), ask, source(StudyReference), preview(CanvasItem), conversations
     var id: String {
         switch self {
         case .material: "material"
+        case .conversations: "conversations"
         case let .text(item): "text-\(item?.id.uuidString ?? "new")"
         case let .drawing(item): "drawing-\(item?.id.uuidString ?? "new")"
         case .ask: "ask"
@@ -95,6 +96,7 @@ struct StudyCanvasView: View {
     var focusItemID: UUID?
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @State private var selection: Set<UUID> = []
     @State private var selecting = false
     /// 激活的卡片：正文可以操作（做测验、拖坐标图）。其他卡整张都能拖（第十七版）。
@@ -119,6 +121,7 @@ struct StudyCanvasView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { active = nil }
                         .gesture(backgroundDrag)
+                    CanvasLinkLayer(links: visibleLinks, frames: frames, zoom: canvas.zoom, offset: offset, size: proxy.size)
                     ForEach(visibleItems) { item in
                         tile(item, size: proxy.size)
                     }
@@ -138,6 +141,7 @@ struct StudyCanvasView: View {
                 .simultaneousGesture(magnify(in: proxy.size))
                 .onAppear {
                     viewSize = proxy.size
+                    StudyCanvasStore.pruneLinks(in: canvas)
                     if let focusItemID { focus(on: focusItemID) }
                 }
                 .onChange(of: proxy.size) { viewSize = proxy.size }
@@ -151,6 +155,8 @@ struct StudyCanvasView: View {
                 Button("已有内容", systemImage: "books.vertical") { sheet = .material }
                 Button("文字", systemImage: "text.alignleft") { sheet = .text(nil) }
                 Button("手写", systemImage: "pencil.tip") { sheet = .drawing(nil) }
+                Divider()
+                Button("问答记录", systemImage: "bubble.left.and.text.bubble.right") { sheet = .conversations }
                 Button("重命名", systemImage: "pencil") { name = canvas.title; renaming = true }
             } label: { Label("添加内容", systemImage: "plus") }
         }
@@ -176,7 +182,12 @@ struct StudyCanvasView: View {
                         item.drawingData = drawing; save()
                     }
                 })
-            case .ask: CanvasAskSheet(canvas: canvas, selected: selection)
+            case .ask: CanvasAskSheet(canvas: canvas, selected: selection) { answerID in
+                selection = []
+                focus(on: answerID)
+                save()
+            }
+            case .conversations: CanvasConversationsSheet(canvasID: canvas.id)
             case let .source(reference): StudyReferenceSheet(reference: reference)
             case let .preview(item): CanvasItemSheet(item: item)
             }
@@ -205,12 +216,17 @@ struct StudyCanvasView: View {
             onActivate: { active = item.id },
             onOpen: { sheet = .preview(item) },
             onEdit: { sheet = item.drawingData == nil ? .text(item) : .drawing(item) },
+            onFollowUp: { openConversation(of: item) },
             onMoved: { _ in save() },
             onResized: save,
             onDelete: {
                 selection.remove(item.id)
                 if active == item.id { active = nil }
-                toasts.delete([item], scope: .canvases) { context.delete(item); save() }
+                toasts.delete([item], scope: .canvases) {
+                    context.delete(item)
+                    StudyCanvasStore.pruneLinks(in: canvas)
+                    save()
+                }
             })
             .scaleEffect(canvas.zoom)
             .position(x: center.x, y: center.y)
@@ -281,6 +297,23 @@ struct StudyCanvasView: View {
         }
     }
 
+    /// 两头都还显示着的连线（等着撤销删除的卡上的线先不画）。
+    private var visibleLinks: [CanvasLink] {
+        CanvasLinks.pruned(canvas.links, keeping: Set(visibleItems.map(\.id)))
+    }
+
+    private var frames: [UUID: CanvasRect] {
+        Dictionary(visibleItems.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func openConversation(of item: CanvasItem) {
+        guard let id = item.answerConversationID,
+              navigation.open(conversationID: id, in: context) else {
+            errorText = "这次提问的会话已经删除了。"
+            return
+        }
+    }
+
     private func toggle(_ id: UUID) { if !selection.insert(id).inserted { selection.remove(id) } }
 
     private func screenPoint(_ world: MapPoint, in size: CGSize) -> CGPoint {
@@ -340,6 +373,8 @@ private struct CanvasTile: View {
     let onActivate: () -> Void
     let onOpen: () -> Void
     let onEdit: () -> Void
+    /// 回答卡的"继续追问"。
+    let onFollowUp: () -> Void
     /// 拖动结束，参数是拖动前的中心。
     let onMoved: (MapPoint) -> Void
     let onResized: () -> Void
@@ -357,7 +392,8 @@ private struct CanvasTile: View {
             header
             Divider()
             Group {
-                if detailed { CanvasItemContent(item: item, updatesMeasuredHeight: true) }
+                if detailed && item.isAnswer { CanvasAnswerContent(item: item, updatesMeasuredHeight: true) }
+                else if detailed { CanvasItemContent(item: item, updatesMeasuredHeight: true) }
                 else { CanvasItemSummary(item: item, textScale: textScale) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -391,6 +427,9 @@ private struct CanvasTile: View {
     private var header: some View {
         HStack {
             Button(action: onSelect) { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }.accessibilityLabel("选择\(item.title)")
+            if item.isAnswer {
+                Image(systemName: "sparkles").foregroundStyle(.tint).accessibilityHidden(true)
+            }
             Text(item.title)
                 .font(.system(size: 17 * textScale, weight: .semibold))
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -399,7 +438,11 @@ private struct CanvasTile: View {
                 .gesture(move, including: selecting ? .none : .all)
             Menu {
                 Button("打开", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
-                Button("编辑副本", systemImage: "pencil", action: onEdit)
+                if item.isAnswer {
+                    Button("继续追问", systemImage: "bubble.left.and.text.bubble.right", action: onFollowUp)
+                } else {
+                    Button("编辑副本", systemImage: "pencil", action: onEdit)
+                }
                 Button("移除", systemImage: "trash", role: .destructive, action: onDelete)
             } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
                 .accessibilityLabel("内容操作")
@@ -463,7 +506,7 @@ private struct CanvasItemSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(text)
+            Text(text.isEmpty && item.isAnswer ? "回答生成后显示摘要" : text)
                 .font(.system(size: 15 * textScale))
                 .foregroundStyle(.secondary)
             if let count = item.images?.count, count > 0 {
@@ -530,7 +573,7 @@ private struct CanvasItemSheet: View {
             VStack {
                 if let reference = item.sourceReference { StudyReferenceStrip(references: [reference]).padding(.horizontal) }
                 if !item.sourceLocation.isEmpty { Text(item.sourceLocation).font(.caption).foregroundStyle(.secondary) }
-                CanvasItemContent(item: item)
+                if item.isAnswer { CanvasAnswerContent(item: item) } else { CanvasItemContent(item: item) }
             }
             .navigationTitle(item.title).navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() } }
@@ -581,10 +624,11 @@ private struct CanvasTextSheet: View {
 private struct CanvasAskSheet: View {
     let canvas: StudyCanvas
     let selected: Set<UUID>
+    /// 提问发出去了，参数是新放上的回答卡。
+    let onAsked: (UUID) -> Void
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Environment(GenerationCenter.self) private var generation
-    @Environment(AppNavigation.self) private var navigation
     @State private var question = ""
     @State private var model: ChatModel?
     @State private var errorText: String?
@@ -597,7 +641,7 @@ private struct CanvasAskSheet: View {
                 }
                 Section("你的问题") { TextEditor(text: $question).frame(minHeight: 120) }
                 ModelPickerMenu(selection: $model)
-                Text("选中内容的文字和图片将发送给所选模型。提问会保存为独立会话。")
+                Text("选中内容的文字和图片将发送给所选模型。回答放在画布上，提问也会保存为独立会话，可以继续追问。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .navigationTitle("对选中内容提问")
@@ -608,7 +652,10 @@ private struct CanvasAskSheet: View {
                     do {
                         let conversation = try StudyCanvasStore.ask(question, selected: selected, canvas: canvas, model: model,
                                                                    context: context, generation: generation)
-                        navigation.selection = .conversation(conversation); dismiss()
+                        dismiss()
+                        if let answer = canvas.sortedItems.first(where: { $0.answerConversationID == conversation.id }) {
+                            onAsked(answer.id)
+                        }
                     } catch { errorText = ChatErrorDescription.describe(error) }
                 }.disabled(model == nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
@@ -623,5 +670,65 @@ extension View {
         alert("提示", isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(message.wrappedValue ?? "") }
+    }
+}
+
+/// 卡片之间的连线：带箭头的线，线上有标签时显示在中间（第十七版）。
+private struct CanvasLinkLayer: View {
+    let links: [CanvasLink]
+    let frames: [UUID: CanvasRect]
+    let zoom: Double
+    let offset: MapPoint
+    let size: CGSize
+    var onTapLabel: ((CanvasLink) -> Void)?
+
+    private func screen(_ point: MapPoint) -> CGPoint {
+        CGPoint(x: point.x * zoom + offset.x + size.width / 2, y: point.y * zoom + offset.y + size.height / 2)
+    }
+
+    private func ends(_ link: CanvasLink) -> (start: CGPoint, end: CGPoint)? {
+        guard let from = frames[link.fromID], let to = frames[link.toID],
+              let ends = CanvasLinks.endpoints(from: from, to: to) else { return nil }
+        return (screen(ends.start), screen(ends.end))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Canvas { context, _ in
+                for link in links {
+                    guard let ends = ends(link) else { continue }
+                    let color = link.label == CanvasLinks.questionLabel ? Color.accentColor.opacity(0.55) : Color.secondary
+                    var line = Path()
+                    line.move(to: ends.start)
+                    line.addLine(to: ends.end)
+                    context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                    context.fill(Self.arrowHead(at: ends.end, from: ends.start), with: .color(color))
+                }
+            }
+            .allowsHitTesting(false)
+            ForEach(links.filter { !$0.label.isEmpty }) { link in
+                if let ends = ends(link) {
+                    Text(link.label)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.regularMaterial, in: Capsule())
+                        .position(x: (ends.start.x + ends.end.x) / 2, y: (ends.start.y + ends.end.y) / 2)
+                        .onTapGesture { onTapLabel?(link) }
+                        .allowsHitTesting(onTapLabel != nil)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    static func arrowHead(at end: CGPoint, from start: CGPoint) -> Path {
+        let angle = atan2(end.y - start.y, end.x - start.x)
+        let length: CGFloat = 9, spread: CGFloat = .pi / 7
+        var path = Path()
+        path.move(to: end)
+        path.addLine(to: CGPoint(x: end.x - length * cos(angle - spread), y: end.y - length * sin(angle - spread)))
+        path.addLine(to: CGPoint(x: end.x - length * cos(angle + spread), y: end.y - length * sin(angle + spread)))
+        path.closeSubpath()
+        return path
     }
 }
