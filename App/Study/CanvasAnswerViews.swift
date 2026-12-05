@@ -23,7 +23,7 @@ struct CanvasAnswerContent: View {
     }
 
     private var conversation: Conversation? { conversations.first }
-    private var reply: Message? { conversation.flatMap(StudyCanvasStore.latestReply) }
+    private var reply: Message? { conversation.flatMap { StudyCanvasStore.latestReply(in: $0) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

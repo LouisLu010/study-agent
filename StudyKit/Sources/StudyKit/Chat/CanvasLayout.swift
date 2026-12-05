@@ -60,6 +60,11 @@ public enum CanvasLayout {
     /// 新卡和已有卡之间至少留的空。
     public static let gap: Double = 24
 
+    /// 把 -0.0 换成 0。位置和偏移会按位写进读取版本（revision），-0.0 存进数据库再读出来会变成 0，版本就对不上了。
+    public static func normalized(_ point: MapPoint) -> MapPoint {
+        MapPoint(x: point.x == 0 ? 0 : point.x, y: point.y == 0 ? 0 : point.y)
+    }
+
     /// 卡片的宽高。`width`、`manualHeight` 为 0 表示用默认宽度、自动高度；`measuredHeight` 是正文量到的高度，0 表示还没量过。
     public static func size(width: Double, manualHeight: Double, measuredHeight: Double) -> (width: Double, height: Double) {
         let w = width > 0 ? clampWidth(width) : defaultWidth
@@ -82,13 +87,14 @@ public enum CanvasLayout {
         let from = CanvasSelection.clampedZoom(zoom), to = CanvasSelection.clampedZoom(newZoom)
         let half = viewSize * 0.5
         let world = (anchor - offset - half) * (1 / from)
-        return (to, anchor - half - world * to)
+        return (to, normalized(anchor - half - world * to))
     }
 
     /// 在 `near` 附近找一个放得下 `size` 的空位，返回卡片中心。按离 `near` 由近到远一圈圈找，找不到就放在 `near`。
     public static func freeSpot(near: MapPoint, width: Double, height: Double, occupied: [CanvasRect],
                                 step: Double = 40, rings: Int = 40) -> MapPoint {
         guard near.x.isFinite, near.y.isFinite else { return MapPoint(x: 0, y: 0) }
+        let near = normalized(near)
         let blocked = occupied.map { CanvasRect(x: $0.x - gap, y: $0.y - gap, width: $0.width + gap * 2, height: $0.height + gap * 2) }
         func fits(_ center: MapPoint) -> Bool {
             let frame = CanvasRect(center: center, width: width, height: height)

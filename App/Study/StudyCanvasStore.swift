@@ -7,6 +7,7 @@ enum StudyCanvasStore {
     @discardableResult
     static func add(_ material: StudyMaterial, to canvas: StudyCanvas, at point: MapPoint, context: ModelContext,
                     save: Bool = true) throws -> CanvasItem {
+        let point = CanvasLayout.normalized(point)
         let item = CanvasItem(title: material.title, content: material.content, x: point.x, y: point.y)
         item.sourceKindRaw = material.reference?.kind.rawValue ?? ""
         item.sourceRecordID = material.reference?.recordID
@@ -38,7 +39,7 @@ enum StudyCanvasStore {
     /// 当前视野中心在画布上的位置。
     static func viewCenter(of canvas: StudyCanvas) -> MapPoint {
         let zoom = CanvasSelection.clampedZoom(canvas.zoom)
-        return MapPoint(x: -canvas.offsetX / zoom, y: -canvas.offsetY / zoom)
+        return CanvasLayout.normalized(MapPoint(x: -canvas.offsetX / zoom, y: -canvas.offsetY / zoom))
     }
 
     /// 加入一组内容，每份放在空位上，不和已有卡片重叠（第十七版）。
@@ -115,8 +116,9 @@ enum StudyCanvasStore {
         } catch {
             generation.stop(conversation)
             if let answer {
+                let id = answer.id
+                canvas.links = canvas.links.filter { $0.fromID != id && $0.toID != id }
                 context.delete(answer)
-                pruneLinks(in: canvas)
             }
             context.delete(conversation)
             try? context.save()

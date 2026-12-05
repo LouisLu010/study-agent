@@ -499,8 +499,9 @@ struct StudyCanvasView: View {
     /// 把一张卡移到视野中间并激活它。
     private func focus(on id: UUID) {
         guard let item = canvas.sortedItems.first(where: { $0.id == id }) else { return }
-        canvas.offsetX = -item.x * canvas.zoom
-        canvas.offsetY = -item.y * canvas.zoom
+        let offset = CanvasLayout.normalized(MapPoint(x: -item.x * canvas.zoom, y: -item.y * canvas.zoom))
+        canvas.offsetX = offset.x
+        canvas.offsetY = offset.y
         active = id
     }
 

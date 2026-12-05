@@ -57,6 +57,12 @@ import Testing
         #expect(CanvasLayout.anchoredZoom(anchor: anchor, viewSize: view, zoom: 1, offset: offset, newZoom: 9).zoom == 2)
     }
 
+    @Test func negativeZeroBecomesZeroSoRevisionsSurviveSaving() {
+        let spot = CanvasLayout.freeSpot(near: MapPoint(x: -0.0, y: -0.0), width: 300, height: 200, occupied: [])
+        #expect(spot.x.bitPattern == 0.0.bitPattern && spot.y.bitPattern == 0.0.bitPattern)
+        #expect(CanvasLayout.normalized(MapPoint(x: -3, y: -0.0)) == MapPoint(x: -3, y: 0))
+    }
+
     @Test func freeSpotAvoidsExistingCardsAndPrefersNearbyPlaces() {
         #expect(CanvasLayout.freeSpot(near: MapPoint(x: 0, y: 0), width: 300, height: 200, occupied: []) == MapPoint(x: 0, y: 0))
         let taken = [CanvasRect(center: MapPoint(x: 0, y: 0), width: 300, height: 200)]
