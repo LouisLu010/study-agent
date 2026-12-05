@@ -24,7 +24,8 @@ enum StudyMaterialStore {
                                      reference: .init(number: 1, kind: record.kind, recordID: record.id, title: record.title))
         switch record {
         case let .mistake(value):
-            material.content = value.kind == .quiz ? value.questionJSON : value.questionText + "\n\n解答：\n" + value.solution
+            // 测验错题包成 quiz 代码块，画布上才能显示成测验，而不是一段 JSON。
+            material.content = value.kind == .quiz ? value.quizMarkdown : value.questionText + "\n\n解答：\n" + value.solution
             material.componentStateJSON = value.solutionStateJSON
             material.images = value.imageData.map { .init(data: $0) }
             material.images += (value.storedImages ?? []).compactMap(image)

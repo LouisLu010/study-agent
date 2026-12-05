@@ -34,6 +34,62 @@ import Testing
     }
 }
 
+@Suite struct CanvasLayoutTests {
+    @Test func sizeFollowsContentWithinLimitsAndHonoursManualSize() {
+        let initial = CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 0)
+        #expect(initial.width == 300 && initial.height == 260)
+        #expect(CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 30).height == CanvasLayout.minHeight)
+        #expect(CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 200).height == 200 + CanvasLayout.headerHeight)
+        #expect(CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 5_000).height == CanvasLayout.maxAutoHeight)
+        let manual = CanvasLayout.size(width: 10, manualHeight: 2_000, measuredHeight: 100)
+        #expect(manual.width == CanvasLayout.minWidth && manual.height == CanvasLayout.maxManualHeight)
+        let broken = CanvasLayout.size(width: .nan, manualHeight: 0, measuredHeight: .infinity)
+        #expect(broken.width == 300 && broken.height == 260)
+    }
+
+    @Test func pinchKeepsThePointUnderTheFingersStill() {
+        let anchor = MapPoint(x: 100, y: 80), view = MapPoint(x: 400, y: 300), offset = MapPoint(x: 30, y: -20)
+        let world = (anchor - offset - view * 0.5) * (1 / 1.0)
+        let result = CanvasLayout.anchoredZoom(anchor: anchor, viewSize: view, zoom: 1, offset: offset, newZoom: 1.5)
+        let after = world * result.zoom + result.offset + view * 0.5
+        #expect(result.zoom == 1.5)
+        #expect(abs(after.x - anchor.x) < 0.0001 && abs(after.y - anchor.y) < 0.0001)
+        #expect(CanvasLayout.anchoredZoom(anchor: anchor, viewSize: view, zoom: 1, offset: offset, newZoom: 9).zoom == 2)
+    }
+
+    @Test func freeSpotAvoidsExistingCardsAndPrefersNearbyPlaces() {
+        #expect(CanvasLayout.freeSpot(near: MapPoint(x: 0, y: 0), width: 300, height: 200, occupied: []) == MapPoint(x: 0, y: 0))
+        let taken = [CanvasRect(center: MapPoint(x: 0, y: 0), width: 300, height: 200)]
+        let spot = CanvasLayout.freeSpot(near: MapPoint(x: 0, y: 0), width: 300, height: 200, occupied: taken)
+        let frame = CanvasRect(center: spot, width: 300, height: 200)
+        #expect(!taken[0].insetBy(-CanvasLayout.gap + 0.001).intersects(frame))
+        #expect(spot.length < 400)
+        let beside = CanvasLayout.spotBeside(taken, width: 300, height: 200, occupied: taken)
+        #expect(beside.x - 150 > taken[0].maxX && beside.y == 0)
+    }
+
+    @Test func lockedBlocksHideComponentsAndRestoreThemInOrder() {
+        let content = "题目说明\n```quiz\n{\"questions\":[]}\n```\n中间\n```graph\n{}\n```"
+        let locked = CanvasLockedBlocks.lock(content)
+        #expect(locked.blocks.map(\.language) == ["quiz", "graph"])
+        #expect(!locked.text.contains("questions") && locked.text.contains("〔组件 1：quiz〕"))
+        let edited = locked.text.replacingOccurrences(of: "题目说明", with: "新的说明")
+        let restored = CanvasLockedBlocks.unlock(edited, blocks: locked.blocks)
+        #expect(restored.unchanged && restored.content == content.replacingOccurrences(of: "题目说明", with: "新的说明"))
+        let removed = CanvasLockedBlocks.unlock(locked.text.replacingOccurrences(of: "〔组件 1：quiz〕", with: ""), blocks: locked.blocks)
+        #expect(!removed.unchanged && !removed.content.contains("questions") && removed.content.contains("```graph"))
+        let unclosed = CanvasLockedBlocks.lock("说明\n```quiz\n{")
+        #expect(unclosed.blocks.count == 1 && unclosed.text == "说明\n〔组件 1：quiz〕")
+    }
+
+    @Test func selectionUsesEachCardsOwnSize() {
+        let wide = UUID()
+        let items = [CanvasSelection.Item(id: wide, center: MapPoint(x: 0, y: 0), width: 700, height: 100)]
+        #expect(CanvasSelection.selected(items: items, from: MapPoint(x: 320, y: 0), to: MapPoint(x: 340, y: 10)) == [wide])
+        #expect(CanvasSelection.selected(items: items, from: MapPoint(x: 0, y: 60), to: MapPoint(x: 10, y: 70)).isEmpty)
+    }
+}
+
 @MainActor @Suite struct CanvasModelTests {
     @Test func persistsPositionDrawingStateAndCascadesOnlyOwnedContent() throws {
         let container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))

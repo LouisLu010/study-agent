@@ -37,6 +37,12 @@ public final class CanvasItem {
     public var sourceRecordID: UUID?
     public var sourceLocation: String = ""
     @Attribute(.externalStorage) public var drawingData: Data?
+    /// 用户拖出来的宽度，0 表示默认宽度（第十七版）。
+    public var width: Double = 0
+    /// 用户拖出来的高度，0 表示跟着正文自动变高。
+    public var manualHeight: Double = 0
+    /// 最近一次量到的正文高度。卡片不显示正文时（缩小、在屏幕外）也按它算大小。
+    public var measuredHeight: Double = 0
     public var canvas: StudyCanvas?
 
     @Relationship(deleteRule: .cascade, inverse: \StoredImage.canvasItem)
@@ -47,6 +53,17 @@ public final class CanvasItem {
         self.content = content
         self.x = x
         self.y = y
+    }
+
+    /// 卡片在画布上的宽高。
+    public var size: (width: Double, height: Double) {
+        CanvasLayout.size(width: width, manualHeight: manualHeight, measuredHeight: measuredHeight)
+    }
+
+    /// 卡片在画布上占的范围，(x, y) 是中心。
+    public var frame: CanvasRect {
+        let size = size
+        return CanvasRect(center: MapPoint(x: x, y: y), width: size.width, height: size.height)
     }
 
     public var sourceReference: StudyReference? {

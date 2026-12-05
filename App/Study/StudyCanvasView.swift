@@ -63,20 +63,30 @@ private enum CanvasSheet: Identifiable {
     }
 }
 
+/// 双指缩放开始时的缩放和偏移。
+private struct ZoomStart {
+    var zoom: Double
+    var offset: MapPoint
+}
+
 struct StudyCanvasView: View {
     @Bindable var canvas: StudyCanvas
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toasts
     @State private var selection: Set<UUID> = []
     @State private var selecting = false
+    /// 激活的卡片：正文可以操作（做测验、拖坐标图）。其他卡整张都能拖（第十七版）。
+    @State private var active: UUID?
     @State private var box: CGRect?
     @State private var panStart: MapPoint?
+    @State private var zoomStart: ZoomStart?
     @State private var sheet: CanvasSheet?
     @State private var errorText: String?
     @State private var renaming = false
     @State private var name = ""
     @State private var viewSize = CGSize.zero
     private var visibleItems: [CanvasItem] { canvas.sortedItems.filter { !toasts.isHidden($0) } }
+    private var offset: MapPoint { MapPoint(x: canvas.offsetX, y: canvas.offsetY) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,21 +95,10 @@ struct StudyCanvasView: View {
                 ZStack(alignment: .topLeading) {
                     Color(.systemGroupedBackground)
                         .contentShape(Rectangle())
+                        .onTapGesture { active = nil }
                         .gesture(backgroundDrag)
                     ForEach(visibleItems) { item in
-                        CanvasTile(item: item, selected: selection.contains(item.id), selecting: selecting,
-                                   visible: isOnScreen(item, size: proxy.size),
-                                   zoom: canvas.zoom, onSelect: { toggle(item.id) },
-                                   onOpen: { sheet = .preview(item) }, onEdit: {
-                            sheet = item.drawingData == nil ? .text(item) : .drawing(item)
-                        }, onMove: save, onDelete: {
-                            selection.remove(item.id)
-                            toasts.delete([item], scope: .canvases) { context.delete(item); save() }
-                        })
-                            .frame(width: CanvasSelection.width, height: CanvasSelection.height)
-                            .scaleEffect(canvas.zoom)
-                            .position(x: item.x * canvas.zoom + canvas.offsetX + proxy.size.width / 2,
-                                      y: item.y * canvas.zoom + canvas.offsetY + proxy.size.height / 2)
+                        tile(item, size: proxy.size)
                     }
                     if let box {
                         Rectangle().fill(Color.accentColor.opacity(0.12))
@@ -108,11 +107,13 @@ struct StudyCanvasView: View {
                             .allowsHitTesting(false)
                     }
                     if visibleItems.isEmpty {
-                        ContentUnavailableView("添加你的学习内容", systemImage: "plus.rectangle.on.rectangle", description: Text("添加原题、知识卡、会话消息或手写，再拖动标题栏自由摆放。"))
+                        ContentUnavailableView("添加你的学习内容", systemImage: "plus.rectangle.on.rectangle", description: Text("添加原题、知识卡、会话消息或手写，再拖动卡片自由摆放。"))
                             .frame(width: proxy.size.width, height: proxy.size.height).allowsHitTesting(false)
                     }
                 }
                 .clipped()
+                .contentShape(Rectangle())
+                .simultaneousGesture(magnify(in: proxy.size))
                 .onAppear { viewSize = proxy.size }
                 .onChange(of: proxy.size) { viewSize = proxy.size }
             }
@@ -131,9 +132,12 @@ struct StudyCanvasView: View {
         .sheet(item: $sheet) { route in
             switch route {
             case .material: StudyMaterialPicker { add($0) }
-            case let .text(item): CanvasTextSheet(item: item) { title, text in
-                if let item { item.title = title; item.content = text; item.componentStateJSON = ""; save() }
-                else { add(StudyMaterial(title: title, content: text)) }
+            case let .text(item): CanvasTextSheet(item: item) { title, text, keepsState in
+                if let item {
+                    item.title = title; item.content = text
+                    if !keepsState { item.componentStateJSON = "" }
+                    save()
+                } else { add(StudyMaterial(title: title, content: text)) }
             }
             case let .drawing(item):
                 HandwritingSheet(onDone: { _ in }, initialDrawing: item?.drawingData, onDrawingDone: { drawing, jpeg in
@@ -160,19 +164,73 @@ struct StudyCanvasView: View {
                 if !name.isEmpty { canvas.title = name; save() }
             }
         }
+        .onChange(of: selecting) { if selecting { active = nil } }
         .studyError($errorText)
+    }
+
+    private func tile(_ item: CanvasItem, size: CGSize) -> some View {
+        let center = screenPoint(MapPoint(x: item.x, y: item.y), in: size)
+        let onScreen = isOnScreen(item, size: size)
+        return CanvasTile(
+            item: item, selected: selection.contains(item.id), selecting: selecting,
+            active: active == item.id,
+            detailed: onScreen && canvas.zoom >= CanvasLayout.summaryZoom,
+            zoom: canvas.zoom, magnifying: zoomStart != nil,
+            onSelect: { toggle(item.id) },
+            onActivate: { active = item.id },
+            onOpen: { sheet = .preview(item) },
+            onEdit: { sheet = item.drawingData == nil ? .text(item) : .drawing(item) },
+            onMoved: { _ in save() },
+            onResized: save,
+            onDelete: {
+                selection.remove(item.id)
+                if active == item.id { active = nil }
+                toasts.delete([item], scope: .canvases) { context.delete(item); save() }
+            })
+            .scaleEffect(canvas.zoom)
+            .position(x: center.x, y: center.y)
+            .zIndex(active == item.id ? 1 : 0)
     }
 
     private var controls: some View {
         HStack {
             Button(selecting ? "完成选择" : "选择", systemImage: "selection.pin.in.out") { selecting.toggle() }
             Spacer()
-            Button("缩小", systemImage: "minus.magnifyingglass") { canvas.zoom = CanvasSelection.clampedZoom(canvas.zoom / 1.2); save() }.labelStyle(.iconOnly)
+            Button("缩小", systemImage: "minus.magnifyingglass") { zoomByButton(1 / 1.2) }.labelStyle(.iconOnly)
             Button("居中") { canvas.offsetX = 0; canvas.offsetY = 0; canvas.zoom = 1; save() }.font(.caption)
-            Button("放大", systemImage: "plus.magnifyingglass") { canvas.zoom = CanvasSelection.clampedZoom(canvas.zoom * 1.2); save() }.labelStyle(.iconOnly)
+            Button("放大", systemImage: "plus.magnifyingglass") { zoomByButton(1.2) }.labelStyle(.iconOnly)
             Button("提问 \(selection.count)", systemImage: "sparkles") { sheet = .ask }.disabled(selection.isEmpty)
         }
         .font(.subheadline).padding(.horizontal).padding(.vertical, 10)
+    }
+
+    /// 按钮缩放以视图中心为准，中心那一点不动。
+    private func zoomByButton(_ factor: Double) {
+        let half = MapPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        let result = CanvasLayout.anchoredZoom(anchor: half, viewSize: half * 2, zoom: canvas.zoom, offset: offset,
+                                               newZoom: canvas.zoom * factor)
+        canvas.zoom = result.zoom; canvas.offsetX = result.offset.x; canvas.offsetY = result.offset.y
+        save()
+    }
+
+    /// 双指缩放，手指下的那一点不动。缩放时不平移，免得两个手势抢偏移。
+    private func magnify(in size: CGSize) -> some Gesture {
+        MagnifyGesture().onChanged { value in
+            if zoomStart == nil {
+                zoomStart = ZoomStart(zoom: canvas.zoom, offset: offset)
+                panStart = nil
+            }
+            guard let start = zoomStart else { return }
+            let result = CanvasLayout.anchoredZoom(
+                anchor: MapPoint(x: value.startLocation.x, y: value.startLocation.y),
+                viewSize: MapPoint(x: size.width, y: size.height),
+                zoom: start.zoom, offset: start.offset, newZoom: start.zoom * value.magnification)
+            canvas.zoom = result.zoom; canvas.offsetX = result.offset.x; canvas.offsetY = result.offset.y
+        }.onEnded { _ in
+            zoomStart = nil
+            panStart = nil
+            save()
+        }
     }
 
     private var backgroundDrag: some Gesture {
@@ -181,16 +239,18 @@ struct StudyCanvasView: View {
                 box = CGRect(x: min(value.startLocation.x, value.location.x), y: min(value.startLocation.y, value.location.y),
                              width: abs(value.location.x - value.startLocation.x), height: abs(value.location.y - value.startLocation.y))
             } else {
-                if panStart == nil { panStart = MapPoint(x: canvas.offsetX, y: canvas.offsetY) }
+                guard zoomStart == nil else { return }
+                if panStart == nil { panStart = MapPoint(x: canvas.offsetX - value.translation.width, y: canvas.offsetY - value.translation.height) }
                 canvas.offsetX = (panStart?.x ?? 0) + value.translation.width
                 canvas.offsetY = (panStart?.y ?? 0) + value.translation.height
             }
         }.onEnded { value in
             if selecting {
-                let offset = MapPoint(x: canvas.offsetX + viewSize.width / 2, y: canvas.offsetY + viewSize.height / 2)
-                selection = CanvasSelection.selected(items: visibleItems.map { .init(id: $0.id, center: MapPoint(x: $0.x, y: $0.y)) },
-                    from: CanvasSelection.world(MapPoint(x: value.startLocation.x, y: value.startLocation.y), offset: offset, zoom: canvas.zoom),
-                    to: CanvasSelection.world(MapPoint(x: value.location.x, y: value.location.y), offset: offset, zoom: canvas.zoom))
+                let origin = MapPoint(x: canvas.offsetX + viewSize.width / 2, y: canvas.offsetY + viewSize.height / 2)
+                selection = CanvasSelection.selected(
+                    items: visibleItems.map { .init(id: $0.id, center: MapPoint(x: $0.x, y: $0.y), width: $0.size.width, height: $0.size.height) },
+                    from: CanvasSelection.world(MapPoint(x: value.startLocation.x, y: value.startLocation.y), offset: origin, zoom: canvas.zoom),
+                    to: CanvasSelection.world(MapPoint(x: value.location.x, y: value.location.y), offset: origin, zoom: canvas.zoom))
                 box = nil
             } else { panStart = nil; save() }
         }
@@ -198,15 +258,23 @@ struct StudyCanvasView: View {
 
     private func toggle(_ id: UUID) { if !selection.insert(id).inserted { selection.remove(id) } }
 
+    private func screenPoint(_ world: MapPoint, in size: CGSize) -> CGPoint {
+        CGPoint(x: world.x * canvas.zoom + canvas.offsetX + size.width / 2,
+                y: world.y * canvas.zoom + canvas.offsetY + size.height / 2)
+    }
+
     private func isOnScreen(_ item: CanvasItem, size: CGSize) -> Bool {
-        let x = item.x * canvas.zoom + canvas.offsetX + size.width / 2
-        let y = item.y * canvas.zoom + canvas.offsetY + size.height / 2
-        let margin = max(CanvasSelection.width, CanvasSelection.height) * canvas.zoom
-        return x > -margin && x < size.width + margin && y > -margin && y < size.height + margin
+        let center = screenPoint(MapPoint(x: item.x, y: item.y), in: size)
+        let itemSize = item.size
+        let halfWidth = itemSize.width * canvas.zoom / 2, halfHeight = itemSize.height * canvas.zoom / 2
+        return center.x + halfWidth > 0 && center.x - halfWidth < size.width &&
+            center.y + halfHeight > 0 && center.y - halfHeight < size.height
     }
 
     @discardableResult private func add(_ material: StudyMaterial) -> CanvasItem? {
-        guard canvas.sortedItems.count < 40 else { errorText = "每张画布最多保存 40 份内容，请新建另一个专题。"; return nil }
+        guard canvas.sortedItems.count < CanvasLayout.maxItems else {
+            errorText = "每张画布最多保存 \(CanvasLayout.maxItems) 份内容，请新建另一个专题。"; return nil
+        }
         do {
             let shift = Double(canvas.sortedItems.count % 5) * 28
             return try StudyCanvasStore.add(material, to: canvas,
@@ -220,57 +288,186 @@ struct StudyCanvasView: View {
     }
 }
 
+/// 拖动改大小开始时卡片的大小和位置。
+private struct ResizeStart {
+    var width: Double
+    var height: Double
+    var x: Double
+    var y: Double
+}
+
 private struct CanvasTile: View {
     @Bindable var item: CanvasItem
     let selected: Bool
     let selecting: Bool
-    let visible: Bool
+    let active: Bool
+    /// 显示正文（WebView）。缩得太小或在屏幕外时只显示摘要。
+    let detailed: Bool
     let zoom: Double
+    let magnifying: Bool
     let onSelect: () -> Void
+    let onActivate: () -> Void
     let onOpen: () -> Void
     let onEdit: () -> Void
-    let onMove: () -> Void
+    /// 拖动结束，参数是拖动前的中心。
+    let onMoved: (MapPoint) -> Void
+    let onResized: () -> Void
     let onDelete: () -> Void
     @State private var start: MapPoint?
+    @State private var resizeStart: ResizeStart?
+
+    /// 缩小后标题和摘要按比例放大，缩到 0.3 倍也能认出是哪张卡。
+    private var textScale: Double { max(1, CanvasLayout.summaryZoom / max(zoom, 0.01)) }
+    private var contentInteractive: Bool { active && detailed && !selecting }
 
     var body: some View {
+        let size = item.size
         VStack(spacing: 0) {
-            HStack {
-                Button(action: onSelect) { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }.accessibilityLabel("选择\(item.title)")
-                Text(item.title).font(.headline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
-                        if start == nil { start = MapPoint(x: item.x, y: item.y) }
-                        item.x = (start?.x ?? 0) + value.translation.width / zoom
-                        item.y = (start?.y ?? 0) + value.translation.height / zoom
-                    }.onEnded { _ in start = nil; onMove() })
-                Menu {
-                    Button("打开", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
-                    Button("编辑副本", systemImage: "pencil", action: onEdit)
-                    Button("移除", systemImage: "trash", role: .destructive, action: onDelete)
-                } label: { Image(systemName: "ellipsis") }.accessibilityLabel("内容操作")
-            }.padding(12)
+            header
             Divider()
             Group {
-                if visible { CanvasItemContent(item: item) }
-                else { Color.clear }
+                if detailed { CanvasItemContent(item: item, updatesMeasuredHeight: true) }
+                else { CanvasItemSummary(item: item, textScale: textScale) }
             }
-                .allowsHitTesting(!selecting)
-                .overlay { if selecting { Color.clear.contentShape(Rectangle()).onTapGesture(perform: onSelect) } }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(contentInteractive)
+            .overlay {
+                // 没激活时整张卡都能拖；点一下激活（缩小时直接打开）。
+                if !contentInteractive {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture {
+                            if selecting { onSelect() } else if detailed { onActivate() } else { onOpen() }
+                        }
+                        .gesture(move, including: selecting ? .none : .all)
+                }
+            }
         }
+        .frame(width: size.width, height: size.height)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: selected ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(borderColor, lineWidth: selected || active ? 2 : 1))
+        .overlay(alignment: .bottomTrailing) { if active && !selecting { resizeHandle } }
+        .shadow(color: .black.opacity(active ? 0.12 : 0), radius: 10, y: 3)
         .accessibilityIdentifier("canvas-item-\(item.id)")
+    }
+
+    private var borderColor: Color {
+        if selected { return .accentColor }
+        if active { return .accentColor.opacity(0.6) }
+        return .secondary.opacity(0.3)
+    }
+
+    private var header: some View {
+        HStack {
+            Button(action: onSelect) { Image(systemName: selected ? "checkmark.circle.fill" : "circle") }.accessibilityLabel("选择\(item.title)")
+            Text(item.title)
+                .font(.system(size: 17 * textScale, weight: .semibold))
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { if selecting { onSelect() } else { onActivate() } }
+                .gesture(move, including: selecting ? .none : .all)
+            Menu {
+                Button("打开", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
+                Button("编辑副本", systemImage: "pencil", action: onEdit)
+                Button("移除", systemImage: "trash", role: .destructive, action: onDelete)
+            } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .accessibilityLabel("内容操作")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: CanvasLayout.headerHeight - 1)
+    }
+
+    private var move: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global).onChanged { value in
+            guard !magnifying else { return }
+            if start == nil { start = MapPoint(x: item.x, y: item.y) }
+            guard let start else { return }
+            item.x = start.x + value.translation.width / zoom
+            item.y = start.y + value.translation.height / zoom
+        }.onEnded { _ in
+            if let start { onMoved(start) }
+            start = nil
+        }
+    }
+
+    /// 右下角拖动改大小，左上角不动；双击恢复自动高度。
+    private var resizeHandle: some View {
+        Image(systemName: "arrow.down.right")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.secondary)
+            .frame(width: 30, height: 30)
+            .background(.regularMaterial, in: Circle())
+            .padding(4)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                item.manualHeight = 0
+                onResized()
+            }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global).onChanged { value in
+                if resizeStart == nil {
+                    let size = item.size
+                    resizeStart = ResizeStart(width: size.width, height: size.height, x: item.x, y: item.y)
+                }
+                guard let start = resizeStart else { return }
+                let width = CanvasLayout.clampWidth(start.width + value.translation.width / zoom)
+                let height = CanvasLayout.clampManualHeight(start.height + value.translation.height / zoom)
+                item.width = width
+                item.manualHeight = height
+                item.x = start.x + (width - start.width) / 2
+                item.y = start.y + (height - start.height) / 2
+            }.onEnded { _ in
+                resizeStart = nil
+                onResized()
+            })
+            .accessibilityLabel("调整大小")
+            .accessibilityHint("拖动改变卡片大小，连按两下恢复自动高度")
+    }
+}
+
+/// 缩小或在屏幕外时的卡片正文：一段摘要，不加载 WebView。
+private struct CanvasItemSummary: View {
+    let item: CanvasItem
+    let textScale: Double
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text)
+                .font(.system(size: 15 * textScale))
+                .foregroundStyle(.secondary)
+            if let count = item.images?.count, count > 0 {
+                Label("\(count) 张图片", systemImage: "photo")
+                    .font(.system(size: 12 * textScale))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+        .task(id: item.content) {
+            text = String(PlainTextExporter.previewText(from: item.content).prefix(400))
+        }
     }
 }
 
 struct CanvasItemContent: View {
     let item: CanvasItem
+    /// 画布上的卡片把量到的高度存回去，卡片按它定高；预览页里宽度不同，不存。
+    var updatesMeasuredHeight = false
     @Environment(\.modelContext) private var context
-    @State private var height: CGFloat = 180
+    @State private var height: CGFloat
     @State private var handle = WebViewHandle()
     @State private var errorText: String?
+
+    /// 正文上下的留白。
+    static let padding: CGFloat = 10
+
+    init(item: CanvasItem, updatesMeasuredHeight: Bool = false) {
+        self.item = item
+        self.updatesMeasuredHeight = updatesMeasuredHeight
+        _height = State(initialValue: item.measuredHeight > Self.padding * 2 ? item.measuredHeight - Self.padding * 2 : 180)
+    }
+
     var body: some View {
         ScrollView {
             MessageWebView(messageID: item.id, content: item.content, isStreaming: false, componentStateJSON: item.componentStateJSON,
@@ -279,11 +476,16 @@ struct CanvasItemContent: View {
                 do { try context.save() } catch { errorText = ChatErrorDescription.describe(error) }
             }, groupedSurface: true, handle: handle)
             .id(item.content)
-            .frame(height: height).padding(10)
+            .frame(height: height).padding(Self.padding)
         }
         .onChange(of: item.componentStateJSON) { old, new in
             let keys = Set(ComponentStateStore.decode(old).keys).union(ComponentStateStore.decode(new).keys)
             for key in keys { handle.applyState(key: key, stateJSON: new) }
+        }
+        .onChange(of: height) { _, value in
+            guard updatesMeasuredHeight else { return }
+            let measured = Double(value + Self.padding * 2)
+            if abs(item.measuredHeight - measured) > 4 { item.measuredHeight = measured }
         }
         .studyError($errorText)
     }
@@ -305,26 +507,42 @@ private struct CanvasItemSheet: View {
     }
 }
 
+/// 编辑文字副本。代码块（测验、坐标图等组件）显示成占位行，不能在这里改；组件都留着时保留组件状态。
 private struct CanvasTextSheet: View {
     let item: CanvasItem?
-    let onSave: (String, String) -> Void
+    /// (标题, 正文, 组件状态是否还能用)
+    let onSave: (String, String, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var content = ""
+    @State private var blocks: [CanvasLockedBlocks.Block] = []
     var body: some View {
         NavigationStack {
             Form {
                 TextField("标题", text: $title)
-                TextEditor(text: $content).frame(minHeight: 260).accessibilityLabel("正文")
+                Section {
+                    TextEditor(text: $content).frame(minHeight: 260).accessibilityLabel("正文")
+                } footer: {
+                    if !blocks.isEmpty {
+                        Text("“〔组件 1：quiz〕”这样的行是测验、坐标图等组件，在这里不能修改；删掉这一行就去掉这个组件。")
+                    }
+                }
             }
             .navigationTitle(item == nil ? "添加文字" : "编辑副本")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("保存") {
-                    onSave(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "文字" : title, content); dismiss()
+                    let restored = CanvasLockedBlocks.unlock(content, blocks: blocks)
+                    onSave(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "文字" : title, restored.content, restored.unchanged)
+                    dismiss()
                 }.disabled(content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
-            .onAppear { title = item?.title ?? ""; content = item?.content ?? "" }
+            .onAppear {
+                title = item?.title ?? ""
+                let locked = CanvasLockedBlocks.lock(item?.content ?? "")
+                content = locked.text
+                blocks = locked.blocks
+            }
         }
     }
 }

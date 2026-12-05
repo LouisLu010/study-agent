@@ -8,7 +8,11 @@ public enum CanvasSelection {
     public struct Item: Sendable {
         public var id: UUID
         public var center: MapPoint
-        public init(id: UUID, center: MapPoint) { self.id = id; self.center = center }
+        public var width: Double
+        public var height: Double
+        public init(id: UUID, center: MapPoint, width: Double = CanvasSelection.width, height: Double = CanvasSelection.height) {
+            self.id = id; self.center = center; self.width = width; self.height = height
+        }
     }
 
     public static func clampedZoom(_ value: Double) -> Double {
@@ -25,8 +29,8 @@ public enum CanvasSelection {
         let left = min(start.x, end.x), right = max(start.x, end.x)
         let top = min(start.y, end.y), bottom = max(start.y, end.y)
         return Set(items.filter {
-            $0.center.x + width / 2 >= left && $0.center.x - width / 2 <= right &&
-            $0.center.y + height / 2 >= top && $0.center.y - height / 2 <= bottom
+            $0.center.x + $0.width / 2 >= left && $0.center.x - $0.width / 2 <= right &&
+            $0.center.y + $0.height / 2 >= top && $0.center.y - $0.height / 2 <= bottom
         }.map(\.id))
     }
 

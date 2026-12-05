@@ -53,7 +53,7 @@ import UIKit
         let material = StudyMaterialStore.record(.mistake(mistake), context: context)
         #expect(material.content.contains("解答") && material.componentStateJSON == "state" && material.images.count == 2)
         mistake.kindRaw = MistakeKind.quiz.rawValue; mistake.questionJSON = "quiz"
-        #expect(StudyMaterialStore.record(.mistake(mistake), context: context).content == "quiz")
+        #expect(StudyMaterialStore.record(.mistake(mistake), context: context).content == mistake.quizMarkdown)
         let card = ConceptCard(title: "卡", content: ref + " " + ref); context.insert(card)
         #expect(StudyMaterialStore.record(.card(card), context: context).images.count == 1)
         let message = Message(role: .assistant, content: ref, index: 0); context.insert(message)
