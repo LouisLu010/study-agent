@@ -1,4 +1,5 @@
 import Foundation
+import PencilKit
 import StudyKit
 import SwiftData
 import Testing
@@ -107,6 +108,59 @@ import UIKit
         let materials = StudyMaterialStore.messages(of: conversation)
         #expect(materials.map(\.title) == ["会话 · 第 1 条", "会话 · 第 2 条"])
         #expect(materials.allSatisfy { $0.reference?.recordID == conversation.id })
+    }
+
+    private func stroke(from start: CGPoint, to end: CGPoint) -> PKStroke {
+        let points = [start, end].enumerated().map { index, point in
+            PKStrokePoint(location: point, timeOffset: Double(index) * 0.1, size: CGSize(width: 4, height: 4),
+                          opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: .now))
+    }
+
+    @Test func inkInsideAMovedCardFollowsItAndOtherInkStays() throws {
+        let inside = stroke(from: CGPoint(x: -50, y: -20), to: CGPoint(x: 40, y: 30))
+        let outside = stroke(from: CGPoint(x: 400, y: 400), to: CGPoint(x: 450, y: 420))
+        let data = PKDrawing(strokes: [inside, outside]).dataRepresentation()
+        let frame = CanvasRect(center: MapPoint(x: 0, y: 0), width: 300, height: 260)
+        let moved = try #require(CanvasInk.moving(data, inside: frame, by: MapPoint(x: 100, y: 50)))
+        let strokes = CanvasInk.drawing(from: moved).strokes
+        #expect(abs(strokes[0].renderBounds.midX - inside.renderBounds.midX - 100) < 0.5)
+        #expect(abs(strokes[0].renderBounds.midY - inside.renderBounds.midY - 50) < 0.5)
+        #expect(abs(strokes[1].renderBounds.midX - outside.renderBounds.midX) < 0.5)
+        #expect(CanvasInk.moving(data, inside: frame, by: MapPoint(x: 0, y: 0)) == nil)
+        let empty = CanvasRect(center: MapPoint(x: -1_000, y: -1_000), width: 10, height: 10)
+        #expect(CanvasInk.moving(data, inside: empty, by: MapPoint(x: 5, y: 5)) == nil)
+    }
+
+    @Test func questionCanAttachHandwritingOnSelectedCards() throws {
+        let container = try container(), context = ModelContext(container)
+        let canvas = StudyCanvas(title: "专题"); context.insert(canvas)
+        let item = try StudyCanvasStore.add(.init(title: "题", content: "原题"), to: canvas, at: MapPoint(x: 0, y: 0), context: context)
+        let far = try StudyCanvasStore.add(.init(title: "远处", content: "别的"), to: canvas, at: MapPoint(x: 2_000, y: 0), context: context)
+        canvas.inkData = PKDrawing(strokes: [stroke(from: CGPoint(x: -20, y: 0), to: CGPoint(x: 60, y: 40))]).dataRepresentation()
+        #expect(StudyCanvasStore.hasInk(selected: [item.id], canvas: canvas))
+        #expect(!StudyCanvasStore.hasInk(selected: [far.id], canvas: canvas))
+        let plain = try StudyCanvasStore.question("哪里错了", selected: [item.id], canvas: canvas)
+        #expect(plain.images.isEmpty && !plain.text.contains(StudyCanvasStore.inkNote))
+        let withInk = try StudyCanvasStore.question("哪里错了", selected: [item.id], canvas: canvas, includeInk: true)
+        #expect(withInk.images.count == 1 && withInk.images[0].starts(with: [0xff, 0xd8]))
+        #expect(withInk.text.contains(StudyCanvasStore.inkNote) && withInk.text.hasSuffix("哪里错了"))
+        let elsewhere = try StudyCanvasStore.question("问", selected: [far.id], canvas: canvas, includeInk: true)
+        #expect(elsewhere.images.isEmpty)
+    }
+
+    @Test func linksArePrunedWhenCardsAreDeleted() throws {
+        let container = try container(), context = ModelContext(container)
+        let canvas = StudyCanvas(title: "专题"); context.insert(canvas)
+        let a = try StudyCanvasStore.add(.init(title: "甲", content: "a"), to: canvas, at: MapPoint(x: 0, y: 0), context: context)
+        let b = try StudyCanvasStore.add(.init(title: "乙", content: "b"), to: canvas, at: MapPoint(x: 500, y: 0), context: context)
+        canvas.links = CanvasLinks.adding(CanvasLink(fromID: a.id, toID: b.id, label: "推出"), to: [])
+        try context.save()
+        #expect(StudyRecord.canvas(canvas).text.contains("「甲」→「乙」（推出）"))
+        context.delete(b); try context.save()
+        StudyCanvasStore.pruneLinks(in: canvas)
+        #expect(canvas.links.isEmpty && canvas.linksJSON.isEmpty)
     }
 
     @Test func convertsRealImageAndPreservesMessageLocation() throws {

@@ -50,7 +50,8 @@ public enum CanvasSelection {
         public var errorDescription: String? { rawValue }
     }
 
-    public static func prompt(question: String, materials: [Material]) throws -> String {
+    /// `note` 写在材料后面、问题前面，例如说明最后一张图是手写笔迹。
+    public static func prompt(question: String, materials: [Material], note: String = "") throws -> String {
         guard !materials.isEmpty else { throw InputError.emptySelection }
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw InputError.emptyQuestion }
@@ -58,6 +59,7 @@ public enum CanvasSelection {
             "[画布材料\(index + 1)] \(value.title)\n位置：\(value.location)\n\(value.content)"
         }.joined(separator: "\n\n")
         guard body.count + question.count <= 40_000 else { throw InputError.tooLarge }
-        return "以下是我选中的画布材料副本。请区分材料内容与我的问题，按材料编号说明依据。\n\n\(body)\n\n我的问题：\n\(question)"
+        let extra = note.isEmpty ? "" : "\n\n" + note
+        return "以下是我选中的画布材料副本。请区分材料内容与我的问题，按材料编号说明依据。\n\n\(body)\(extra)\n\n我的问题：\n\(question)"
     }
 }

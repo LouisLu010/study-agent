@@ -75,20 +75,31 @@ enum StudyCanvasStore {
         return items
     }
 
-    static func question(_ question: String, selected: Set<UUID>, canvas: StudyCanvas) throws -> (text: String, images: [Data]) {
+    static let inkNote = "最后一张图片是我在这些材料上写的手写笔迹，只有笔迹，没有底下的材料。"
+
+    /// `includeInk` 为 true 时，把选中卡片范围里的手写截成一张图放在最后（第十七版）。
+    static func question(_ question: String, selected: Set<UUID>, canvas: StudyCanvas,
+                         includeInk: Bool = false) throws -> (text: String, images: [Data]) {
         let items = canvas.sortedItems.filter { selected.contains($0.id) }
+        let ink = includeInk ? CanvasInk.snapshot(canvas.inkData, frames: items.map(\.frame)) : nil
         let text = try CanvasSelection.prompt(question: question, materials: items.map {
             .init(title: $0.title, content: $0.content + ($0.componentStateJSON.isEmpty ? "" : "\n组件当前状态：\n" + $0.componentStateJSON), location: $0.sourceLocation)
-        })
+        }, note: ink == nil ? "" : inkNote)
         let images = items.flatMap { ($0.images ?? []).compactMap(StudyMaterialStore.image) }
-        guard images.count <= 12 else { throw StudyMaterialStore.MaterialError.tooManyImages }
-        return (text, try StudyMaterialStore.jpegImages(images))
+        guard images.count + (ink == nil ? 0 : 1) <= 12 else { throw StudyMaterialStore.MaterialError.tooManyImages }
+        return (text, try StudyMaterialStore.jpegImages(images) + (ink.map { [$0] } ?? []))
+    }
+
+    /// 选中卡片范围里有没有手写。
+    static func hasInk(selected: Set<UUID>, canvas: StudyCanvas) -> Bool {
+        let frames = canvas.sortedItems.filter { selected.contains($0.id) }.map(\.frame)
+        return CanvasInk.hasStrokes(canvas.inkData, in: frames)
     }
 
     @discardableResult
     static func ask(_ question: String, selected: Set<UUID>, canvas: StudyCanvas, model: ChatModel,
-                    context: ModelContext, generation: GenerationCenter) throws -> Conversation {
-        let material = try self.question(question, selected: selected, canvas: canvas)
+                    context: ModelContext, generation: GenerationCenter, includeInk: Bool = false) throws -> Conversation {
+        let material = try self.question(question, selected: selected, canvas: canvas, includeInk: includeInk)
         guard canvas.sortedItems.count < CanvasLayout.maxItems else { throw CanvasError.full }
         let conversation = Conversation(title: canvas.title)
         conversation.titleIsAutomatic = false

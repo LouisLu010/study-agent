@@ -13,6 +13,8 @@ public final class StudyCanvas {
     public var offsetY: Double = 0
     /// 卡片之间的连线（第十七版），见 `CanvasLinks`。
     public var linksJSON: String = ""
+    /// 整张画布上的手写层（PencilKit 笔迹，画布坐标）。
+    @Attribute(.externalStorage) public var inkData: Data?
 
     @Relationship(deleteRule: .cascade, inverse: \CanvasItem.canvas)
     public var items: [CanvasItem]? = []

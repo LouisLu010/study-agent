@@ -84,6 +84,11 @@ private enum CanvasSheet: Identifiable {
     }
 }
 
+/// 画布的两种模式（第十七版）：整理时摆卡片、连线、提问；书写时在整张画布上写，不能平移缩放。
+private enum CanvasMode: Hashable {
+    case arrange, write
+}
+
 /// 双指缩放开始时的缩放和偏移。
 private struct ZoomStart {
     var zoom: Double
@@ -109,42 +114,31 @@ struct StudyCanvasView: View {
     @State private var renaming = false
     @State private var name = ""
     @State private var viewSize = CGSize.zero
+    @State private var mode = CanvasMode.arrange
+    @State private var inkController: CanvasInkController?
+    /// 笔迹每改一次加一，手写层按它重新渲染。
+    @State private var inkVersion = 0
+    /// 正在连线：从这张卡出发，点另一张卡完成。
+    @State private var linkingFrom: UUID?
+    /// 正在选标签的连线（刚连好，或点了线上的标签）。
+    @State private var editingLink: CanvasLink?
+    @State private var customLabelLink: CanvasLink?
+    @State private var customLabel = ""
+    /// 卡片菜单"删除连线"：列出这张卡的线。
+    @State private var linksOf: CanvasItem?
     private var visibleItems: [CanvasItem] { canvas.sortedItems.filter { !toasts.isHidden($0) } }
     private var offset: MapPoint { MapPoint(x: canvas.offsetX, y: canvas.offsetY) }
 
     var body: some View {
+        dialogs(page)
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             controls
             GeometryReader { proxy in
-                ZStack(alignment: .topLeading) {
-                    Color(.systemGroupedBackground)
-                        .contentShape(Rectangle())
-                        .onTapGesture { active = nil }
-                        .gesture(backgroundDrag)
-                    CanvasLinkLayer(links: visibleLinks, frames: frames, zoom: canvas.zoom, offset: offset, size: proxy.size)
-                    ForEach(visibleItems) { item in
-                        tile(item, size: proxy.size)
-                    }
-                    if let box {
-                        Rectangle().fill(Color.accentColor.opacity(0.12))
-                            .overlay(Rectangle().stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [5])))
-                            .frame(width: box.width, height: box.height).position(x: box.midX, y: box.midY)
-                            .allowsHitTesting(false)
-                    }
-                    if visibleItems.isEmpty {
-                        ContentUnavailableView("添加你的学习内容", systemImage: "plus.rectangle.on.rectangle", description: Text("添加原题、知识卡、会话消息或手写，再拖动卡片自由摆放。"))
-                            .frame(width: proxy.size.width, height: proxy.size.height).allowsHitTesting(false)
-                    }
-                }
-                .clipped()
-                .contentShape(Rectangle())
-                .simultaneousGesture(magnify(in: proxy.size))
-                .onAppear {
-                    viewSize = proxy.size
-                    StudyCanvasStore.pruneLinks(in: canvas)
-                    if let focusItemID { focus(on: focusItemID) }
-                }
-                .onChange(of: proxy.size) { viewSize = proxy.size }
+                canvasArea(proxy)
+                    .onChange(of: proxy.size) { viewSize = proxy.size }
             }
         }
         .navigationTitle(canvas.title)
@@ -200,24 +194,101 @@ struct StudyCanvasView: View {
                 if !name.isEmpty { canvas.title = name; save() }
             }
         }
-        .onChange(of: selecting) { if selecting { active = nil } }
         .studyError($errorText)
+    }
+
+    /// 画布区域：背景、连线、卡片、手写层。
+    private func canvasArea(_ proxy: GeometryProxy) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color(.systemGroupedBackground)
+                .contentShape(Rectangle())
+                .onTapGesture { active = nil }
+                .gesture(backgroundDrag)
+            CanvasLinkLayer(links: visibleLinks, frames: frames, zoom: canvas.zoom, offset: offset, size: proxy.size,
+                            onTapLabel: labelTapAction)
+            ForEach(visibleItems) { item in
+                tile(item, size: proxy.size)
+            }
+            if mode == .arrange {
+                CanvasInkImage(inkData: canvas.inkData, inkVersion: inkVersion, zoom: canvas.zoom, offset: offset, size: proxy.size)
+            }
+            if let box {
+                Rectangle().fill(Color.accentColor.opacity(0.12))
+                    .overlay(Rectangle().stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1, dash: [5])))
+                    .frame(width: box.width, height: box.height).position(x: box.midX, y: box.midY)
+                    .allowsHitTesting(false)
+            }
+            if visibleItems.isEmpty {
+                ContentUnavailableView("添加你的学习内容", systemImage: "plus.rectangle.on.rectangle", description: Text("添加原题、知识卡、会话消息或手写，再拖动卡片自由摆放。"))
+                    .frame(width: proxy.size.width, height: proxy.size.height).allowsHitTesting(false)
+            }
+            if mode == .write, let inkController {
+                CanvasInkEditor(controller: inkController, inkData: canvas.inkData, zoom: canvas.zoom, offset: offset,
+                                size: proxy.size) { data in
+                    canvas.inkData = data
+                    inkVersion += 1
+                    save()
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(magnify(in: proxy.size), including: mode == .write ? .none : .all)
+        .overlay(alignment: .top) { if linkingFrom != nil { linkingBanner } }
+        .onAppear {
+            viewSize = proxy.size
+            StudyCanvasStore.pruneLinks(in: canvas)
+            if let focusItemID { focus(on: focusItemID) }
+        }
+    }
+
+    /// 模式切换和连线相关的弹窗。
+    private func dialogs<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: selecting) { if selecting { active = nil; linkingFrom = nil } }
+            .onChange(of: mode) { _, newMode in switchMode(to: newMode) }
+            .onDisappear { inkController?.hideToolPicker() }
+            .confirmationDialog("连线标签", isPresented: Binding(get: { editingLink != nil }, set: { if !$0 { editingLink = nil } }),
+                                titleVisibility: .visible, presenting: editingLink) { link in
+                ForEach(CanvasLinks.suggestedLabels, id: \.self) { label in
+                    Button(label) { setLabel(label, of: link) }
+                }
+                Button("自定义…") { customLabel = link.label; customLabelLink = link }
+                Button("不加标签") { setLabel("", of: link) }
+                Button("删除这条线", role: .destructive) { removeLink(link) }
+            }
+            .alert("自定义标签", isPresented: Binding(get: { customLabelLink != nil }, set: { if !$0 { customLabelLink = nil } })) {
+                TextField("例如：推出", text: $customLabel)
+                Button("取消", role: .cancel) {}
+                Button("保存") { if let link = customLabelLink { setLabel(customLabel, of: link) } }
+            }
+            .confirmationDialog("删除连线", isPresented: Binding(get: { linksOf != nil }, set: { if !$0 { linksOf = nil } }),
+                                titleVisibility: .visible, presenting: linksOf) { item in
+                ForEach(canvas.links.filter { $0.fromID == item.id || $0.toID == item.id }) { link in
+                    Button("删除与「\(partnerTitle(of: link, for: item))」的连线", role: .destructive) { removeLink(link) }
+                }
+            }
     }
 
     private func tile(_ item: CanvasItem, size: CGSize) -> some View {
         let center = screenPoint(MapPoint(x: item.x, y: item.y), in: size)
         let onScreen = isOnScreen(item, size: size)
         return CanvasTile(
-            item: item, selected: selection.contains(item.id), selecting: selecting,
+            item: item, selected: selection.contains(item.id) || linkingFrom == item.id, selecting: selecting || linkingFrom != nil,
             active: active == item.id,
             detailed: onScreen && canvas.zoom >= CanvasLayout.summaryZoom,
             zoom: canvas.zoom, magnifying: zoomStart != nil,
-            onSelect: { toggle(item.id) },
+            onSelect: {
+                if let from = linkingFrom { finishLink(from: from, to: item.id) } else { toggle(item.id) }
+            },
             onActivate: { active = item.id },
             onOpen: { sheet = .preview(item) },
             onEdit: { sheet = item.drawingData == nil ? .text(item) : .drawing(item) },
             onFollowUp: { openConversation(of: item) },
-            onMoved: { _ in save() },
+            onStartLink: { active = nil; linkingFrom = item.id },
+            onManageLinks: manageLinksAction(for: item),
+            onMoved: { from in moveInk(with: item, from: from); save() },
             onResized: save,
             onDelete: {
                 selection.remove(item.id)
@@ -235,14 +306,100 @@ struct StudyCanvasView: View {
 
     private var controls: some View {
         HStack {
-            Button(selecting ? "完成选择" : "选择", systemImage: "selection.pin.in.out") { selecting.toggle() }
-            Spacer()
-            Button("缩小", systemImage: "minus.magnifyingglass") { zoomByButton(1 / 1.2) }.labelStyle(.iconOnly)
-            Button("居中") { canvas.offsetX = 0; canvas.offsetY = 0; canvas.zoom = 1; save() }.font(.caption)
-            Button("放大", systemImage: "plus.magnifyingglass") { zoomByButton(1.2) }.labelStyle(.iconOnly)
-            Button("提问 \(selection.count)", systemImage: "sparkles") { sheet = .ask }.disabled(selection.isEmpty)
+            Picker("模式", selection: $mode) {
+                Text("整理").tag(CanvasMode.arrange)
+                Text("书写").tag(CanvasMode.write)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            if mode == .arrange {
+                Button(selecting ? "完成选择" : "选择", systemImage: "selection.pin.in.out") { selecting.toggle() }
+                    .labelStyle(.iconOnly)
+                    .accessibilityLabel(selecting ? "完成选择" : "选择")
+                Spacer()
+                Button("缩小", systemImage: "minus.magnifyingglass") { zoomByButton(1 / 1.2) }.labelStyle(.iconOnly)
+                Button("居中") { canvas.offsetX = 0; canvas.offsetY = 0; canvas.zoom = 1; save() }.font(.caption)
+                Button("放大", systemImage: "plus.magnifyingglass") { zoomByButton(1.2) }.labelStyle(.iconOnly)
+                Button("提问 \(selection.count)", systemImage: "sparkles") { sheet = .ask }.disabled(selection.isEmpty)
+            } else {
+                Spacer()
+                Button("撤销", systemImage: "arrow.uturn.backward") { inkController?.undo() }
+                Button("清空手写", systemImage: "trash", role: .destructive) {
+                    // 书写层清空后会通过 onChange 把画布上的笔迹也清掉。
+                    inkController?.clear()
+                }
+                .disabled(canvas.inkData == nil)
+            }
         }
         .font(.subheadline).padding(.horizontal).padding(.vertical, 10)
+    }
+
+    private var labelTapAction: ((CanvasLink) -> Void)? {
+        guard mode == .arrange, !selecting else { return nil }
+        return { link in editingLink = link }
+    }
+
+    private func manageLinksAction(for item: CanvasItem) -> (() -> Void)? {
+        guard canvas.links.contains(where: { $0.fromID == item.id || $0.toID == item.id }) else { return nil }
+        return { linksOf = item }
+    }
+
+    private var linkingBanner: some View {
+        HStack(spacing: Theme.Spacing.m) {
+            Text("点另一张卡完成连线").font(.callout)
+            Button("取消") { linkingFrom = nil }.font(.callout.bold())
+        }
+        .padding(.horizontal, Theme.Spacing.l).padding(.vertical, Theme.Spacing.s)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.top, Theme.Spacing.s)
+    }
+
+    private func switchMode(to newMode: CanvasMode) {
+        active = nil
+        selecting = false
+        linkingFrom = nil
+        if newMode == .write {
+            inkController = CanvasInkController()
+        } else {
+            inkController?.hideToolPicker()
+            inkController = nil
+        }
+    }
+
+    private func finishLink(from: UUID, to: UUID) {
+        linkingFrom = nil
+        guard from != to else { return }
+        let link = CanvasLink(fromID: from, toID: to)
+        canvas.links = CanvasLinks.adding(link, to: canvas.links)
+        save()
+        editingLink = canvas.links.first { $0.fromID == from && $0.toID == to }
+    }
+
+    private func setLabel(_ label: String, of link: CanvasLink) {
+        var updated = link
+        updated.label = label
+        canvas.links = CanvasLinks.adding(updated, to: canvas.links)
+        save()
+    }
+
+    private func removeLink(_ link: CanvasLink) {
+        canvas.links = canvas.links.filter { $0.id != link.id }
+        save()
+    }
+
+    private func partnerTitle(of link: CanvasLink, for item: CanvasItem) -> String {
+        let other = link.fromID == item.id ? link.toID : link.fromID
+        return canvas.sortedItems.first { $0.id == other }?.title ?? "已删除的卡"
+    }
+
+    /// 卡片拖走以后，完全落在它原来范围里的笔迹跟着移过去。
+    private func moveInk(with item: CanvasItem, from: MapPoint) {
+        let size = item.size
+        let old = CanvasRect(center: from, width: size.width, height: size.height)
+        if let moved = CanvasInk.moving(canvas.inkData, inside: old, by: MapPoint(x: item.x - from.x, y: item.y - from.y)) {
+            canvas.inkData = moved
+            inkVersion += 1
+        }
     }
 
     /// 按钮缩放以视图中心为准，中心那一点不动。
@@ -276,6 +433,7 @@ struct StudyCanvasView: View {
 
     private var backgroundDrag: some Gesture {
         DragGesture(minimumDistance: 4).onChanged { value in
+            guard mode == .arrange else { return }
             if selecting {
                 box = CGRect(x: min(value.startLocation.x, value.location.x), y: min(value.startLocation.y, value.location.y),
                              width: abs(value.location.x - value.startLocation.x), height: abs(value.location.y - value.startLocation.y))
@@ -375,6 +533,9 @@ private struct CanvasTile: View {
     let onEdit: () -> Void
     /// 回答卡的"继续追问"。
     let onFollowUp: () -> Void
+    let onStartLink: () -> Void
+    /// 这张卡有连线时可以删；没有时为 nil。
+    let onManageLinks: (() -> Void)?
     /// 拖动结束，参数是拖动前的中心。
     let onMoved: (MapPoint) -> Void
     let onResized: () -> Void
@@ -443,6 +604,11 @@ private struct CanvasTile: View {
                 } else {
                     Button("编辑副本", systemImage: "pencil", action: onEdit)
                 }
+                Button("连线到…", systemImage: "arrow.right", action: onStartLink)
+                if let onManageLinks {
+                    Button("删除连线…", systemImage: "line.diagonal", action: onManageLinks)
+                }
+                Divider()
                 Button("移除", systemImage: "trash", role: .destructive, action: onDelete)
             } label: { Image(systemName: "ellipsis").frame(width: 28, height: 28).contentShape(Rectangle()) }
                 .accessibilityLabel("内容操作")
@@ -632,12 +798,17 @@ private struct CanvasAskSheet: View {
     @State private var question = ""
     @State private var model: ChatModel?
     @State private var errorText: String?
+    @State private var hasInk = false
+    @State private var includeInk = true
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("选中的材料") {
                     ForEach(canvas.sortedItems.filter { selected.contains($0.id) }) { item in Text(item.title) }
+                    if hasInk {
+                        Toggle("附上这些卡上的手写", isOn: $includeInk)
+                    }
                 }
                 Section("你的问题") { TextEditor(text: $question).frame(minHeight: 120) }
                 ModelPickerMenu(selection: $model)
@@ -651,7 +822,8 @@ private struct CanvasAskSheet: View {
                     guard let model else { return }
                     do {
                         let conversation = try StudyCanvasStore.ask(question, selected: selected, canvas: canvas, model: model,
-                                                                   context: context, generation: generation)
+                                                                   context: context, generation: generation,
+                                                                   includeInk: hasInk && includeInk)
                         dismiss()
                         if let answer = canvas.sortedItems.first(where: { $0.answerConversationID == conversation.id }) {
                             onAsked(answer.id)
@@ -659,7 +831,10 @@ private struct CanvasAskSheet: View {
                     } catch { errorText = ChatErrorDescription.describe(error) }
                 }.disabled(model == nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
             }
-            .task { model = ModelLookup.defaultModel(in: context) }
+            .task {
+                model = ModelLookup.defaultModel(in: context)
+                hasInk = StudyCanvasStore.hasInk(selected: selected, canvas: canvas)
+            }
             .studyError($errorText)
         }
     }
