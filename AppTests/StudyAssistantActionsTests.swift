@@ -114,10 +114,37 @@ import Testing
         let items = fixture.canvas.sortedItems
         #expect(items.count == 2 && items.allSatisfy { $0.images?.count == 1 })
         #expect(items[0].componentStateJSON == fixture.note.componentStateJSON)
-        #expect(items[1].content.contains(message.componentStateJSON))
-        #expect(items[1].sourceRecordID == fixture.conversation.id)
+        // 会话按消息拆开（第十七版），组件状态跟着那条消息的卡走。
+        #expect(items[1].componentStateJSON == message.componentStateJSON)
+        #expect(items[1].sourceRecordID == fixture.conversation.id && items[1].sourceLocation.contains("第 1 条"))
         #expect(toolbox.references.contains { $0.kind == .note })
         #expect(toolbox.references.contains { $0.kind == .canvas })
+    }
+
+    @Test func conversationIsSplitIntoPlacedCardsAndUndoneTogether() async throws {
+        let fixture = try StudyAssistantFixture()
+        let reply = Message(role: .assistant, content: "导数小于零时函数递减。", index: 1)
+        fixture.context.insert(reply)
+        reply.conversation = fixture.conversation
+        let existing = try StudyCanvasStore.add(.init(title: "已有", content: "已有内容"), to: fixture.canvas,
+                                                at: MapPoint(x: 0, y: 0), context: fixture.context)
+        try fixture.context.save()
+        let toolbox = fixture.toolbox()
+        let sourceRevision = try await read(toolbox, .conversation, fixture.conversation.id)
+        let canvasRevision = try await read(toolbox, .canvas, fixture.canvas.id)
+        _ = try await execute(toolbox, "add_record_to_canvas", ["canvas_id": .string(fixture.canvas.id.uuidString),
+                                                                "canvas_revision": .string(canvasRevision), "kind": "conversation",
+                                                                "id": .string(fixture.conversation.id.uuidString), "revision": .string(sourceRevision)])
+        let added = fixture.canvas.sortedItems.filter { $0.id != existing.id }
+        #expect(added.count == 2)
+        #expect(added.allSatisfy { $0.sourceRecordID == fixture.conversation.id })
+        let frames = fixture.canvas.sortedItems.map(\.frame)
+        for (index, frame) in frames.enumerated() {
+            for other in frames[(index + 1)...] { #expect(!frame.intersects(other)) }
+        }
+        #expect(added.allSatisfy { $0.x > existing.frame.maxX })
+        try StudyAssistantChange.undoLatest(in: fixture.current, context: fixture.context)
+        #expect(fixture.canvas.sortedItems.map(\.id) == [existing.id])
     }
 
     @Test func createCardSavesConversationSourceAndCanBeUndone() async throws {

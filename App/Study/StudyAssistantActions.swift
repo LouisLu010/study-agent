@@ -71,16 +71,30 @@ final class StudyAssistantActions {
             if canvas.sortedItems.contains(where: { $0.sourceKindRaw == kind.rawValue && $0.sourceRecordID == id }) {
                 return result(target, message: "画布已经包含此来源，未重复添加。")
             }
-            let material = StudyMaterialStore.record(source, context: context)
-            let beforeDate = canvas.updatedAt
-            let next = canvas.sortedItems.map(\.x).max().map { $0 + 340 } ?? 0
-            try mutate(affected: target) {
-                let item = try StudyCanvasStore.add(material, to: canvas, at: MapPoint(x: next, y: 0), context: context, save: false)
-                try recordChange("已把「\(source.title)」加入画布「\(canvas.title)」",
-                                 .addedMaterial(canvasID: canvasID, itemID: item.id, revision: StudyRecord.itemRevision(item),
-                                                beforeDate: beforeDate, afterDate: canvas.updatedAt))
+            // 整段会话按消息拆开，每条一张卡（第十七版）；都排在已有内容右边的空位。
+            let materials: [StudyMaterial]
+            if case let .conversation(conversation) = source {
+                materials = StudyMaterialStore.messages(of: conversation)
+                guard !materials.isEmpty else { throw StudyAssistantTools.ArgumentError("这个会话还没有可以加入的消息。") }
+            } else {
+                materials = [StudyMaterialStore.record(source, context: context)]
             }
-            return result(target, message: "材料与图片副本已加入画布。")
+            let beforeDate = canvas.updatedAt
+            let existing = canvas.sortedItems.map(\.frame)
+            try mutate(affected: target) {
+                let items = try StudyCanvasStore.addPlaced(materials, to: canvas, beside: existing.isEmpty ? nil : existing,
+                                                           context: context, save: false)
+                let summary = "已把「\(source.title)」加入画布「\(canvas.title)」" + (items.count > 1 ? "（\(items.count) 张卡）" : "")
+                if items.count == 1, let item = items.first {
+                    try recordChange(summary, .addedMaterial(canvasID: canvasID, itemID: item.id, revision: StudyRecord.itemRevision(item),
+                                                             beforeDate: beforeDate, afterDate: canvas.updatedAt))
+                } else {
+                    try recordChange(summary, .addedMaterials(canvasID: canvasID,
+                                                              items: items.map { .init(id: $0.id, revision: StudyRecord.itemRevision($0)) },
+                                                              beforeDate: beforeDate, afterDate: canvas.updatedAt))
+                }
+            }
+            return result(target, message: materials.count > 1 ? "会话已按消息拆成 \(materials.count) 张卡加入画布。" : "材料与图片副本已加入画布。")
         case let .createCard(title, content, example, subject, topic):
             guard CompilationCenter.imageIDs(in: content + example).isEmpty,
                   let normalized = ResearchNoteWriter.normalizedCitations(in: content, sources: []),

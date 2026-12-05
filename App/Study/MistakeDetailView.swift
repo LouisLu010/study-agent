@@ -12,6 +12,7 @@ struct MistakeDetailView: View {
     @Environment(ToastCenter.self) private var toasts
     @State private var showSolution = false
     @State private var errorMessage: String?
+    @State private var canvasDraft: CanvasDraft?
 
     var body: some View {
         Form {
@@ -69,6 +70,9 @@ struct MistakeDetailView: View {
                     LabeledContent("复习次数", value: "\(mistake.reviewCount)")
                 }
                 Button("再来几道类似的", systemImage: "sparkles", action: practiceSimilar)
+                Button("加入画布…", systemImage: "rectangle.3.group") {
+                    canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.mistake(mistake), context: context)])
+                }
                 if mistake.sourceConversationID != nil {
                     Button("查看原会话", systemImage: "bubble.left.and.text.bubble.right") {
                         if !navigation.open(conversationID: mistake.sourceConversationID, in: context) {
@@ -92,6 +96,7 @@ struct MistakeDetailView: View {
         .navigationTitle(mistake.topic.isEmpty ? "错题" : mistake.topic)
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { try? context.save() }
+        .addToCanvasSheet($canvasDraft)
         .alert("提示", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好", role: .cancel) {}
         } message: {

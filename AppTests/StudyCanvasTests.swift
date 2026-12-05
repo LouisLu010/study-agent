@@ -80,6 +80,35 @@ import UIKit
         #expect(throws: StudyMaterialStore.MaterialError.self) { try StudyCanvasStore.question("问", selected: [item.id], canvas: canvas) }
     }
 
+    @Test func placedCardsDoNotOverlapAndRespectTheLimit() throws {
+        let container = try container(), context = ModelContext(container)
+        let canvas = StudyCanvas(title: "专题"); context.insert(canvas)
+        let materials = (0..<6).map { StudyMaterial(title: "卡 \($0)", content: "内容") }
+        _ = try StudyCanvasStore.addPlaced(Array(materials.prefix(3)), to: canvas, context: context)
+        _ = try StudyCanvasStore.addPlaced(Array(materials.suffix(3)), to: canvas, context: context)
+        let frames = canvas.sortedItems.map(\.frame)
+        #expect(frames.count == 6)
+        for (index, frame) in frames.enumerated() {
+            for other in frames[(index + 1)...] { #expect(!frame.intersects(other)) }
+        }
+        let many = (0..<(CanvasLayout.maxItems - 5)).map { StudyMaterial(title: "\($0)", content: "") }
+        #expect(throws: StudyCanvasStore.CanvasError.self) { try StudyCanvasStore.addPlaced(many, to: canvas, context: context) }
+        #expect(canvas.sortedItems.count == 6)
+    }
+
+    @Test func conversationSplitsIntoOneMaterialPerFinishedMessage() throws {
+        let container = try container(), context = ModelContext(container)
+        let conversation = Conversation(title: "会话"); context.insert(conversation)
+        for (index, role) in [ChatRole.user, .assistant, .assistant].enumerated() {
+            let message = Message(role: role, content: "第\(index)条", index: index)
+            context.insert(message); message.conversation = conversation
+            if index == 2 { message.status = .failed }
+        }
+        let materials = StudyMaterialStore.messages(of: conversation)
+        #expect(materials.map(\.title) == ["会话 · 第 1 条", "会话 · 第 2 条"])
+        #expect(materials.allSatisfy { $0.reference?.recordID == conversation.id })
+    }
+
     @Test func convertsRealImageAndPreservesMessageLocation() throws {
         let container = try container(), context = ModelContext(container)
         let conversation = Conversation(title: "会话"); context.insert(conversation)

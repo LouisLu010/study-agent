@@ -24,7 +24,7 @@ struct StudyMaterialPicker: View {
         NavigationStack {
             List {
                 Picker("内容", selection: $kind) {
-                    ForEach([StudyRecordKind.card, .question, .mistake, .conversation], id: \.self) { kind in
+                    ForEach([StudyRecordKind.card, .question, .mistake, .note, .conversation], id: \.self) { kind in
                         Text(kind.title).tag(kind)
                     }
                 }

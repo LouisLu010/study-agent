@@ -5,6 +5,10 @@ import SwiftUI
 struct StudyCanvasesView: View {
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
+    /// 从别的页面要求打开的画布（"加入画布"后打开、会话页"回到画布"）。
+    @State private var opened: StudyCanvas?
+    @State private var focusItemID: UUID?
     @Query(sort: \StudyCanvas.updatedAt, order: .reverse) private var canvases: [StudyCanvas]
     @State private var title = ""
     @State private var creating = false
@@ -41,7 +45,23 @@ struct StudyCanvasesView: View {
                 context.insert(StudyCanvas(title: name.isEmpty ? "学习画布" : name)); save()
             }
         }
+        .navigationDestination(item: $opened) { StudyCanvasView(canvas: $0, focusItemID: focusItemID) }
+        .onAppear(perform: openFocusedCanvas)
+        .onChange(of: navigation.canvasFocus) { openFocusedCanvas() }
         .studyError($errorText)
+    }
+
+    private func openFocusedCanvas() {
+        guard let focus = navigation.canvasFocus else { return }
+        navigation.canvasFocus = nil
+        let id = focus.canvasID
+        guard let canvas = try? context.fetch(FetchDescriptor<StudyCanvas>(predicate: #Predicate { $0.id == id })).first,
+              !toasts.isHidden(canvas) else {
+            errorText = "这张画布已经删除了。"
+            return
+        }
+        focusItemID = focus.itemID
+        opened = canvas
     }
 
     private func save() {
@@ -71,6 +91,8 @@ private struct ZoomStart {
 
 struct StudyCanvasView: View {
     @Bindable var canvas: StudyCanvas
+    /// 打开时移到视野中间的卡片。
+    var focusItemID: UUID?
     @Environment(\.modelContext) private var context
     @Environment(ToastCenter.self) private var toasts
     @State private var selection: Set<UUID> = []
@@ -114,7 +136,10 @@ struct StudyCanvasView: View {
                 .clipped()
                 .contentShape(Rectangle())
                 .simultaneousGesture(magnify(in: proxy.size))
-                .onAppear { viewSize = proxy.size }
+                .onAppear {
+                    viewSize = proxy.size
+                    if let focusItemID { focus(on: focusItemID) }
+                }
                 .onChange(of: proxy.size) { viewSize = proxy.size }
             }
         }
@@ -271,15 +296,21 @@ struct StudyCanvasView: View {
             center.y + halfHeight > 0 && center.y - halfHeight < size.height
     }
 
+    /// 新内容放在视野中心附近的空位（第十七版），不再叠在一起。
     @discardableResult private func add(_ material: StudyMaterial) -> CanvasItem? {
-        guard canvas.sortedItems.count < CanvasLayout.maxItems else {
-            errorText = "每张画布最多保存 \(CanvasLayout.maxItems) 份内容，请新建另一个专题。"; return nil
-        }
         do {
-            let shift = Double(canvas.sortedItems.count % 5) * 28
-            return try StudyCanvasStore.add(material, to: canvas,
-                at: MapPoint(x: -canvas.offsetX / canvas.zoom + shift, y: -canvas.offsetY / canvas.zoom + shift), context: context)
+            let item = try StudyCanvasStore.addPlaced([material], to: canvas, context: context).first
+            canvas.updatedAt = .now
+            return item
         } catch { errorText = ChatErrorDescription.describe(error); return nil }
+    }
+
+    /// 把一张卡移到视野中间并激活它。
+    private func focus(on id: UUID) {
+        guard let item = canvas.sortedItems.first(where: { $0.id == id }) else { return }
+        canvas.offsetX = -item.x * canvas.zoom
+        canvas.offsetY = -item.y * canvas.zoom
+        active = id
     }
 
     private func save() {

@@ -10,6 +10,13 @@ struct StudyAssistantChange: Identifiable, Codable {
         case metadata(kind: StudyRecordKind, id: UUID, before: Metadata, after: Metadata)
         case createdCanvas(id: UUID, revision: String)
         case addedMaterial(canvasID: UUID, itemID: UUID, revision: String, beforeDate: Date, afterDate: Date)
+        /// 一次加入多张卡（整段会话按消息拆开，第十七版）；撤销时一起撤掉。
+        case addedMaterials(canvasID: UUID, items: [AddedItem], beforeDate: Date, afterDate: Date)
+    }
+
+    struct AddedItem: Codable, Equatable {
+        var id: UUID
+        var revision: String
     }
 
     struct Metadata: Equatable, Codable {
@@ -68,6 +75,7 @@ struct StudyAssistantChange: Identifiable, Codable {
         case let .metadata(kind, id, _, _): return "\(kind.rawValue) id=\(id.uuidString)"
         case let .createdCanvas(id, _): return "canvas id=\(id.uuidString)"
         case let .addedMaterial(id, _, _, _, _): return "canvas id=\(id.uuidString)"
+        case let .addedMaterials(id, _, _, _): return "canvas id=\(id.uuidString)"
         }
     }
 
@@ -134,6 +142,12 @@ struct StudyAssistantChange: Identifiable, Codable {
                     context.delete(item)
                     if value.updatedAt == afterDate { value.updatedAt = beforeDate }
                 }
+            case let .addedMaterials(canvasID, added, beforeDate, afterDate):
+                if case let .canvas(value)? = try StudyRecordStore.find(kind: .canvas, id: canvasID, in: context) {
+                    let ids = Set(added.map(\.id))
+                    for item in value.sortedItems where ids.contains(item.id) { context.delete(item) }
+                    if value.updatedAt == afterDate { value.updatedAt = beforeDate }
+                }
             case .library: break
             }
             conversation.assistantChangesData = updated
@@ -160,6 +174,15 @@ struct StudyAssistantChange: Identifiable, Codable {
                !value.isDeleted, !hiddenIDs.contains(value.persistentModelID),
                let item = value.sortedItems.first(where: { $0.id == itemID }), !hiddenIDs.contains(item.persistentModelID) {
                 valid = StudyRecord.itemRevision(item) == revision
+            } else { valid = false }
+        case let .addedMaterials(canvasID, added, _, _):
+            if case let .canvas(value)? = try StudyRecordStore.find(kind: .canvas, id: canvasID, in: context),
+               !value.isDeleted, !hiddenIDs.contains(value.persistentModelID) {
+                let items = value.sortedItems
+                valid = added.allSatisfy { entry in
+                    guard let item = items.first(where: { $0.id == entry.id }), !hiddenIDs.contains(item.persistentModelID) else { return false }
+                    return StudyRecord.itemRevision(item) == entry.revision
+                }
             } else { valid = false }
         case .library: valid = false
         }

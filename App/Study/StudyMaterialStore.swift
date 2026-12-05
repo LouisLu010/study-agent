@@ -19,6 +19,15 @@ enum StudyMaterialStore {
         return material
     }
 
+    /// 整段会话拆成每条消息一份（第十七版），加进画布后每条消息一张卡。
+    static func messages(of conversation: Conversation) -> [StudyMaterial] {
+        conversation.sortedMessages.filter { $0.status != .streaming && $0.status != .failed }.map { message in
+            var material = self.message(message)
+            material.title = "\(conversation.title) · 第 \(message.index + 1) 条"
+            return material
+        }
+    }
+
     static func record(_ record: StudyRecord, context: ModelContext) -> StudyMaterial {
         var material = StudyMaterial(title: record.title, content: record.text,
                                      reference: .init(number: 1, kind: record.kind, recordID: record.id, title: record.title))

@@ -285,6 +285,7 @@ struct ResearchNoteDetailView: View {
     @State private var shareItem: ShareItem?
     @State private var errorMessage: String?
     @State private var splitRequest: NoteDraftRequest?
+    @State private var canvasDraft: CanvasDraft?
 
     private var canSplit: Bool { !cards.contains { $0.noteID == note.id } }
 
@@ -387,6 +388,9 @@ struct ResearchNoteDetailView: View {
                             UIPasteboard.general.string = plainText
                         }
                         Button("导出为 Markdown", systemImage: "square.and.arrow.up", action: export)
+                        Button("加入画布…", systemImage: "rectangle.3.group") {
+                            canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.note(note), context: context)])
+                        }
                         if note.sourceConversationID != nil {
                             Button("查看原会话", systemImage: "bubble.left.and.text.bubble.right") {
                                 if navigation.open(conversationID: note.sourceConversationID, in: context) {
@@ -414,6 +418,7 @@ struct ResearchNoteDetailView: View {
             NoteDraftSheet(request: request)
         }
         .onDisappear { try? context.save() }
+        .addToCanvasSheet($canvasDraft)
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
                 .presentationDetents([.medium, .large])

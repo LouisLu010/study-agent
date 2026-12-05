@@ -34,6 +34,18 @@ final class AppNavigation {
     var recentNoteID: UUID?
     /// 资料页要在关系图里看的那张知识卡（弹窗里点了"在关系图里看"）。
     var mapFocusCardID: UUID?
+    /// 要打开的画布和要移到视野中间的卡片（第十七版："加入画布"后打开、会话页"回到画布"）。
+    var canvasFocus: CanvasFocus?
+
+    struct CanvasFocus: Equatable {
+        var canvasID: UUID
+        var itemID: UUID?
+    }
+
+    func openCanvas(_ canvasID: UUID, item itemID: UUID? = nil) {
+        canvasFocus = CanvasFocus(canvasID: canvasID, itemID: itemID)
+        selection = .canvases
+    }
 
     func open(conversationID: UUID?, in context: ModelContext) -> Bool {
         guard let id = conversationID else { return false }

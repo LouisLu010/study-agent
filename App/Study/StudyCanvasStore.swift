@@ -30,6 +30,51 @@ enum StudyCanvasStore {
         return item
     }
 
+    enum CanvasError: LocalizedError {
+        case full
+        var errorDescription: String? { "每张画布最多保存 \(CanvasLayout.maxItems) 份内容，请新建另一个专题。" }
+    }
+
+    /// 当前视野中心在画布上的位置。
+    static func viewCenter(of canvas: StudyCanvas) -> MapPoint {
+        let zoom = CanvasSelection.clampedZoom(canvas.zoom)
+        return MapPoint(x: -canvas.offsetX / zoom, y: -canvas.offsetY / zoom)
+    }
+
+    /// 加入一组内容，每份放在空位上，不和已有卡片重叠（第十七版）。
+    /// 第一份放在 `near` 附近（默认是视野中心），后面的依次排在上一份下面。
+    @discardableResult
+    static func addPlaced(_ materials: [StudyMaterial], to canvas: StudyCanvas, near: MapPoint? = nil, beside: [CanvasRect]? = nil,
+                          context: ModelContext, save: Bool = true) throws -> [CanvasItem] {
+        guard canvas.sortedItems.count + materials.count <= CanvasLayout.maxItems else { throw CanvasError.full }
+        var occupied = canvas.sortedItems.map(\.frame)
+        let size = CanvasLayout.size(width: 0, manualHeight: 0, measuredHeight: 0)
+        var items: [CanvasItem] = []
+        var previous: CanvasRect?
+        do {
+            for material in materials {
+                let spot: MapPoint
+                if let previous {
+                    spot = CanvasLayout.freeSpot(near: MapPoint(x: previous.center.x, y: previous.maxY + CanvasLayout.gap + size.height / 2),
+                                                 width: size.width, height: size.height, occupied: occupied)
+                } else if let beside {
+                    spot = CanvasLayout.spotBeside(beside, width: size.width, height: size.height, occupied: occupied)
+                } else {
+                    spot = CanvasLayout.freeSpot(near: near ?? viewCenter(of: canvas), width: size.width, height: size.height, occupied: occupied)
+                }
+                let item = try add(material, to: canvas, at: spot, context: context, save: false)
+                items.append(item)
+                previous = item.frame
+                occupied.append(item.frame)
+            }
+            if save { try context.save() }
+        } catch {
+            for item in items { context.delete(item) }
+            throw error
+        }
+        return items
+    }
+
     static func question(_ question: String, selected: Set<UUID>, canvas: StudyCanvas) throws -> (text: String, images: [Data]) {
         let items = canvas.sortedItems.filter { selected.contains($0.id) }
         let text = try CanvasSelection.prompt(question: question, materials: items.map {

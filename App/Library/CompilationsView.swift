@@ -518,6 +518,7 @@ struct ExamQuestionDetailView: View {
     @State private var draftAnswer = ""
     @State private var previewID = UUID()
     @State private var addedToMistakes = false
+    @State private var canvasDraft: CanvasDraft?
 
     private var isBusy: Bool { center.isBusy(question) }
 
@@ -594,6 +595,10 @@ struct ExamQuestionDetailView: View {
                             addedToMistakes = true
                         }
                         .disabled(addedToMistakes || question.content.isEmpty)
+                        Button("加入画布…", systemImage: "rectangle.3.group") {
+                            canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.question(question), context: context)])
+                        }
+                        .disabled(question.content.isEmpty)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -601,6 +606,7 @@ struct ExamQuestionDetailView: View {
             }
         }
         .onChange(of: showsPreview) { previewID = UUID() }
+        .addToCanvasSheet($canvasDraft)
     }
 
     @ViewBuilder

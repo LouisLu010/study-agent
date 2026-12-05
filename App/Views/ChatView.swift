@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var errorMessage: String?
     @State private var editingMessage: Message?
     @State private var noteDraft: NoteDraftRequest?
+    @State private var canvasDraft: CanvasDraft?
     @State private var showInstructions = false
     @State private var shareItem: ShareItem?
     /// 正在写备注的错题。
@@ -162,6 +163,10 @@ struct ChatView: View {
                 noteDraft = .conversation(conversation)
             }
             .disabled(conversation.sortedMessages.isEmpty || isGenerating)
+            Button("加入画布…", systemImage: "rectangle.3.group") {
+                canvasDraft = CanvasDraft(materials: StudyMaterialStore.messages(of: conversation))
+            }
+            .disabled(conversation.sortedMessages.isEmpty || isGenerating)
             Button("导出为 Markdown", systemImage: "square.and.arrow.up") {
                 do {
                     shareItem = ShareItem(items: [try ConversationExporter.markdownFile(for: conversation)])
@@ -185,6 +190,7 @@ struct ChatView: View {
         .sheet(item: $noteDraft) { request in
             NoteDraftSheet(request: request)
         }
+        .addToCanvasSheet($canvasDraft)
         .sheet(isPresented: $showInstructions) {
             ConversationInstructionsSheet(conversation: conversation)
         }
