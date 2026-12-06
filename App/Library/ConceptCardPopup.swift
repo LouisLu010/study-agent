@@ -34,6 +34,8 @@ struct ConceptCardPopup: View {
     @State private var linkError: String?
     @State private var errorMessage: String?
     @State private var originalNote: ResearchNote?
+    @State private var evidenceCard: ConceptCard?
+    @State private var canvasDraft: CanvasDraft?
 
     private var currentID: UUID { stack.last ?? startID }
     private var current: ConceptCard? { cards.first { $0.id == currentID && !toasts.isHidden($0) } }
@@ -63,6 +65,8 @@ struct ConceptCardPopup: View {
                 ResearchNoteDetailView(note: note, showsCloseButton: true)
             }
         }
+        .sheet(item: $evidenceCard) { ReadingCardEvidenceSheet(card: $0) }
+        .addToCanvasSheet($canvasDraft)
         .alert("提示", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
@@ -120,6 +124,9 @@ struct ConceptCardPopup: View {
                 RenderedContentView(id: card.id, content: Self.markdown(card))
                 if !card.sources.isEmpty {
                     SourceListView(sources: card.sources, numbered: true)
+                }
+                if card.readingEvidenceData != nil {
+                    Button("核对对照阅读原文", systemImage: "text.book.closed") { evidenceCard = card }
                 }
 
                 if !neighbors.isEmpty {
@@ -209,6 +216,9 @@ struct ConceptCardPopup: View {
                         errorMessage = "原会话已经删除了。"
                     }
                 }
+            }
+            Button("加入画布…", systemImage: "rectangle.3.group") {
+                canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.card(card), context: context)])
             }
             if let onShowInMap {
                 Button("在关系图里看", systemImage: "point.3.connected.trianglepath.dotted") {

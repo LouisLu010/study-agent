@@ -8,17 +8,21 @@ import SwiftData
 final class LibraryAssistantToolbox {
     private let context: ModelContext
     private let modelName: String
-    private let onChange: @MainActor (LibraryAssistantChange) -> Void
+    private let onChange: @MainActor (LibraryAssistantChange) throws -> Void
+    private let hiddenIDs: @MainActor () -> Set<PersistentIdentifier>
     private var cardRevisions: [UUID: String] = [:]
     private var noteRevisions: [UUID: String] = [:]
     private var readGroups: [[UUID]: [String]] = [:]
     private var readLinks: [UUID: [UUID: String]] = [:]
     private typealias Failure = LibraryAssistantTools.ArgumentError
 
-    init(context: ModelContext, modelName: String, onChange: @escaping @MainActor (LibraryAssistantChange) -> Void = { _ in }) {
+    init(context: ModelContext, modelName: String,
+         hiddenIDs: @escaping @MainActor () -> Set<PersistentIdentifier> = { [] },
+         onChange: @escaping @MainActor (LibraryAssistantChange) throws -> Void = { _ in }) {
         self.context = context
         self.modelName = modelName
         self.onChange = onChange
+        self.hiddenIDs = hiddenIDs
     }
 
     func execute(_ call: ToolCall) async throws -> ToolLoop.Outcome {
@@ -27,7 +31,8 @@ final class LibraryAssistantToolbox {
         switch try LibraryAssistantTools.parse(call) {
         case let .listCards(query, subject, offset, limit):
             let cards = try allCards().filter {
-                (subject == nil || ($0.subject ?? .other) == subject)
+                !$0.isDeleted && !hiddenIDs().contains($0.persistentModelID)
+                    && (subject == nil || ($0.subject ?? .other) == subject)
                     && matches(query, in: [$0.title, $0.topic, $0.content, $0.example])
             }
             value = page(cards.map { card in
@@ -56,7 +61,9 @@ final class LibraryAssistantToolbox {
         case let .updateCards(updates): value = try update(updates)
         case let .mergeCards(request): value = try merge(request)
         case let .listNotes(query, offset, limit):
-            let notes = try allNotes().filter { matches(query, in: [$0.title, $0.topic, $0.content]) }
+            let notes = try allNotes().filter {
+                !$0.isDeleted && !hiddenIDs().contains($0.persistentModelID) && matches(query, in: [$0.title, $0.topic, $0.content])
+            }
             value = page(notes.map {
                 ["id": .string($0.id.uuidString), "title": .string($0.title),
                  "subject": .string($0.subjectRaw), "topic": .string($0.topic)]
@@ -124,12 +131,14 @@ final class LibraryAssistantToolbox {
         let ids = Set(request.ids)
         try validatePersistedState(cardIDs: ids)
         let sources = mergedSources(cards)
+        let readingEvidence = try ReadingComparisonStore.mergedEvidence(cards)
         let summary = "已将 \(cards.count) 张知识卡合并为「\(request.title)」"
         try mutate(summary: summary) {
             keeper.title = request.title
             keeper.content = try normalized(request.content, sources: sources)
             keeper.example = try normalized(request.example, sources: sources)
             keeper.sources = sources
+            keeper.readingEvidenceData = readingEvidence
             keeper.subject = request.subject
             keeper.topic = request.topic
             keeper.updatedAt = .now
@@ -184,11 +193,13 @@ final class LibraryAssistantToolbox {
             try action()
             try Task.checkCancellation()
             let after = try LibraryAssistantSnapshot(context: context)
-            try context.save()
             let change = LibraryAssistantChange(before: before, after: after, summary: summary)
-            if !change.isEmpty { onChange(change) }
+            if !change.isEmpty { try onChange(change) }
+            try context.save()
         } catch {
             context.rollback()
+            // 刷新仍被页面持有的对象，避免回滚后暂时显示未保存的值。
+            _ = try? LibraryAssistantSnapshot(context: context)
             throw error
         }
     }
@@ -323,13 +334,15 @@ final class LibraryAssistantToolbox {
     private func findCards(_ ids: [UUID]) throws -> [ConceptCard] {
         let cards = try allCards()
         return try ids.map { id in
-            guard let card = cards.first(where: { $0.id == id }) else { throw Failure("卡片已不存在，请重新查找。") }
+            guard let card = cards.first(where: { $0.id == id }), !card.isDeleted, !hiddenIDs().contains(card.persistentModelID)
+            else { throw Failure("卡片已不存在，请重新查找。") }
             return card
         }
     }
 
     private func findNote(_ id: UUID) throws -> ResearchNote {
-        guard let note = try allNotes().first(where: { $0.id == id }) else { throw Failure("原资料已不存在，请重新查找。") }
+        guard let note = try allNotes().first(where: { $0.id == id }), !note.isDeleted, !hiddenIDs().contains(note.persistentModelID)
+        else { throw Failure("原资料已不存在，请重新查找。") }
         return note
     }
 
@@ -361,6 +374,7 @@ final class LibraryAssistantToolbox {
         ["id": .string(card.id.uuidString), "title": .string(card.title), "content": .string(card.content),
          "example": .string(card.example), "subject": .string(card.subjectRaw), "topic": .string(card.topic),
          "sources": sourceData(card.sources), "sources_json": .string(card.sourcesJSON),
+         "reading_evidence_digest": card.readingEvidenceData.map { .string(SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined()) } ?? .null,
          "created_at": .string(String(card.createdAt.timeIntervalSince1970.bitPattern)), "updated_at": .string(String(card.updatedAt.timeIntervalSince1970.bitPattern)),
          "group_id": card.noteID.map { .string($0.uuidString) } ?? .null,
          "conversation_id": card.sourceConversationID.map { .string($0.uuidString) } ?? .null,

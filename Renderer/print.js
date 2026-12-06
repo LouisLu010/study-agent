@@ -39,7 +39,7 @@
         '<div class="print-space"></div></section>';
     });
     const hasAnswers = questions.map((q) => !!(q.answer && q.answer.trim()));
-    if (doc.includeAnswers && hasAnswers.some(Boolean)) {
+    if (doc.includeAnswers && questions.length) {
       html += '<section class="print-answers"><h2>答案与解析</h2>';
       questions.forEach((q, i) => {
         html += '<div class="print-answer"><div class="print-label">' + (i + 1) + '．' + esc(q.label || '') +
@@ -55,7 +55,27 @@
     document.body.classList.add('print');
     const root = document.getElementById('content');
     root.innerHTML = buildPrintHTML(doc);
-    await waitForImages(root, 15000);
+    const badFormula = root.querySelector('.katex-error') || root.querySelector('.math-pending');
+    if (badFormula) throw new Error('公式无法按 LaTeX 排版，请检查题目或答案中的公式：' + badFormula.textContent);
+    if (doc.includeAnswers && (doc.questions || []).some((q) => !q.answer || !q.answer.trim())) {
+      throw new Error('答案尚未补齐，请补全后重试，或关闭附答案选项。');
+    }
+    // 先触发布局，否则 fonts.ready 可能还是插入题目之前已经完成的 Promise。
+    root.getBoundingClientRect();
+    await Promise.all([
+      waitForImages(root, 15000),
+      document.fonts ? document.fonts.ready : Promise.resolve(),
+    ]);
+    if (Array.from(root.querySelectorAll('img')).some((img) => !img.complete || img.naturalWidth === 0)) {
+      throw new Error('题目或答案中的图片未能完整加载，请重新获取后再生成 PDF。');
+    }
+    // 字体加载完成后再排版，避免用替代字体测量上下标和分式。
+    await new Promise((resolve) => {
+      // iOS 的屏幕外 WebView 可能暂停动画帧，字体就绪后仍须允许打印继续。
+      const timer = setTimeout(resolve, 250);
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => { clearTimeout(timer); resolve(); }));
+    });
+    if (document.fonts) await document.fonts.ready;
     return Math.ceil(root.getBoundingClientRect().height);
   }
 

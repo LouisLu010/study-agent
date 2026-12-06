@@ -8,7 +8,7 @@ inclusion: always
 
 ## 是什么
 
-iPhone / iPad 上的大模型学习聊天 App，SwiftUI，界面全是中文。用户自带 API Key 直连服务商，没有后端（ADR-0001），数据只存本机（ADR-0004）。没有 Mac：靠 XcodeGen + GitHub Actions 编译，侧载未签名 ipa（ADR-0005）。
+iPhone / iPad 上的大模型学习聊天 App，SwiftUI，界面全是中文。用户自带 API Key 直连服务商，没有后端（ADR-0001），数据只存本机（ADR-0004）。使用 XcodeGen 生成工程，在可用的 Mac 上构建和测试；GitHub Actions 也会编译并打包（ADR-0005 记录的是早期没有 Mac 时的取舍）。
 
 ## 先读哪些文件
 
@@ -36,13 +36,20 @@ iPhone / iPad 上的大模型学习聊天 App，SwiftUI，界面全是中文。�
 - **数据**：SwiftData，没有 `VersionedSchema`，靠轻量迁移。规则：每个属性可选或有默认值，不加唯一约束，关系都是可选的（`Models.swift` 开头）。API Key 存钥匙串（`KeychainStore`）。设置存 UserDefaults，界面里用 `@AppStorage`。
 - **错题、收藏、资料都是独立副本**，删会话不影响它们（ADR-0009）。
 - **知识卡和关系图**（第十版）：资料由 `ConceptCard` 组成，关联是单独的 `ConceptLink` 表、用 ID 指向两头（ADR-0015）。整理提示词在 `Prompts/cards.md`，解析在 `ConceptCardWriter`，读写在 `App/Library/ConceptCardStore.swift`，弹窗 `ConceptCardPopup`，关系图 `ConceptMapView` + StudyKit 的 `ConceptMapLayout`。
+- **学习助手**（第十一版，1.3.0 合并资料助手）：`Conversation.isStudyAssistant` 标记普通会话，侧栏和资料页共同进入 `StudyAssistantHomeView`。`StudyRecordStore` 定位会话、错题、知识卡、汇编、原题、原资料和画布，`StudyAssistantToolbox` 统一检索与修改工具。`StudyAssistantReply` 每 100 ms 批量发布文字，复用聊天渲染；`Message.studyReferencesJSON` 保存本地引用，`StudyReferenceSheet` 打开原记录。按用户要求整理资料、保存知识卡、重命名、更新错题备注和创建画布；`StudyAssistantChange` 的操作差异保存在 `Conversation.assistantChangesData`，与写入同事务，独立于回答版本。重生成已执行操作的回答仅开放读取；版本冲突保留用户编辑。不联网查新资料、不识别记录中的图片。后续方向见 `docs/future-goals.md`。
 - **联网搜索**只用服务商自带的（ADR-0011）；汇编用 App 内置的工具（ADR-0014）。
 - **后台运行**：`App/Library/BackgroundKeeper.swift`，聊天和汇编共用（ADR-0012）。
 
 ## 构建和测试
 
+<spec-entry category="arch" keywords="学习画布,学习探索,1.3.0" date="2026-11-28" source="README.md:543">
+
+第十二至十六阶段进入 1.3.0 开发版：侧栏“学习画布”保存 `StudyCanvas` / `CanvasItem` 独立内容与图片，PencilKit 笔迹可继续编辑，选区提问产生带 `sourceCanvasID` 的会话。第十七版：卡片尺寸、空位摆放、双指缩放规则在 StudyKit 的 `CanvasLayout`，连线在 `CanvasLinks`（存在 `StudyCanvas.linksJSON`），手写层在 `StudyCanvas.inkData`（App 的 `CanvasInk.swift`）；提问后的回答卡是 `kindRaw == "answer"` 的 `CanvasItem`，界面在 `CanvasAnswerViews.swift`；各页面的"加入画布…"统一用 `CanvasDestinationSheet`，`AppNavigation.openCanvas` 打开画布并定位卡片。“学习探索”保存 `StudyInvestigation`，依次实现多解对照、知识缺口定位、条件探索、资料对照阅读。核心协议和校验在 StudyKit 的对应 Chat 文件，App 界面在 `App/Study/`；`InvestigationRunner` 控制生成、取消、用量与恢复，`InvestigationWorkflow` 从已保存快照组装请求。知识缺口分出题、作答、评估三步，改答使旧结论失效；条件探索在本机精确替换唯一条件；阅读证据按原文行号与引用逐字核对。保存知识卡要用户确认，`readingEvidenceData` 独立保留各次确认的材料快照，资料助手合并和撤销也要维护该字段。
+
+</spec-entry>
+
 - CI（`.github/workflows/ci.yml`，macOS）：`swift test --package-path StudyKit`、`node --test RendererTests/*.test.js`、`xcodegen generate` 后编译模拟器和真机版，打包未签名 ipa。
-- 这个沙箱是 Linux：可以跑 `node --test RendererTests/*.test.js`；StudyKit 依赖 SwiftData 和 URLSession，整个包在 Linux 上编译不了。只依赖 Foundation 的几个文件（例如 `Persona.swift`、`SystemPrompt.swift`、`ConceptCardWriter.swift`、`ConceptMapLayout.swift`）可以复制到一个临时 Swift 包里跑测试，其余 Swift 改动只能靠 CI 验证。推送后用 `gh run list` / `gh run view <id> --log-failed` 看结果。
+- 先检查实际环境；当前工作区可在 macOS 上运行 `swift test --package-path StudyKit` 和 iOS Simulator 的 `xcodebuild test`。Linux 缺少 SwiftData，不能在那里验证整个包。不要因早期环境记录而跳过当前可运行的构建与测试。
 - 改了 `Prompts/` 或组件格式：用 `tools/eval/run.js` 跑真实模型（Key 只从环境变量 `STUDY_TEST_API_KEY` 读，绝不写进仓库），用法见 README"用真实模型测试组件"。
 - 版本号在 `project.yml` 的 `MARKETING_VERSION`。
 

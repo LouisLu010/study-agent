@@ -10,9 +10,9 @@ private final class LibraryToolboxFixture {
     let context: ModelContext
     var changes: [LibraryAssistantChange] = []
     var changeCount: Int { changes.count }
-    lazy var toolbox = LibraryAssistantToolbox(context: context, modelName: "资料测试模型") { [weak self] change in
+    lazy var toolbox = LibraryAssistantToolbox(context: context, modelName: "资料测试模型", onChange: { [weak self] change in
         self?.changes.append(change)
-    }
+    })
 
     init() throws {
         container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))

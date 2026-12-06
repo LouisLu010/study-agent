@@ -11,7 +11,7 @@ import Testing
     ) -> JSONValue {
         [
             "id": .string(candidate.id), "is_question": .bool(isQuestion),
-            "question": .array(question.map(JSONValue.string)), "answer": .array(answer.map(JSONValue.string)), "note": .string(note),
+            "question": .array(question.map(JSONValue.string)), "answer": .array(answer.map(JSONValue.string)), "format_edits": [], "note": .string(note),
         ]
     }
 
@@ -202,7 +202,7 @@ import Testing
         let candidate = CompilationQuestionReview.Candidate(id: "Q1", number: "17", content: "原题", answer: "")
         let item = reply(candidate, question: candidate.blocks.map(\.id))
         var cases = ["", "{}", "[]", "检查结果：" + response([item]), String(response([item]).dropLast())]
-        for key in ["id", "is_question", "question", "answer", "note"] {
+        for key in ["id", "is_question", "question", "answer", "format_edits", "note"] {
             var fields = item.objectValue!
             fields.removeValue(forKey: key)
             cases.append(response([.object(fields)]))

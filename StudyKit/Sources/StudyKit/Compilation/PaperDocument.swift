@@ -104,7 +104,7 @@ public struct PaperDocument: Sendable {
             for child in node.children {
                 guard let tag = child.tag else { inline.append(child); continue }
                 // 高途的答案 JSON 是一整块；拆开会失去答案与原题的对应关系。
-                if atomicTags.contains(tag) || child.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[[") {
+                if atomicTags.contains(tag) || WebMath.markdown(child) != nil || child.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[[") {
                     flush()
                     append([child])
                 } else if structuralTags.contains(tag)
@@ -127,6 +127,11 @@ public struct PaperDocument: Sendable {
         func walk(_ node: HTMLNode) {
             if let value = node.textValue { output += MarkdownRenderer.collapse(value); return }
             guard let tag = node.tag else { return }
+            if let formula = WebMath.markdown(node) { output += formula; return }
+            if tag == "sup" || tag == "sub" {
+                output += (tag == "sup" ? "^{" : "_{") + node.text + "}"
+                return
+            }
             if tag == "img" { output += "[图]"; return }
             let isBreak = PageText.breakTags.contains(tag)
             if isBreak { output += "\n" }

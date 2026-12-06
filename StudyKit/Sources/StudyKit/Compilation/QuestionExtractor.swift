@@ -264,11 +264,18 @@ struct MarkdownRenderer {
             return
         }
         let className = node.className
+        if let formula = WebMath.markdown(node) {
+            write(formula)
+            return
+        }
         if className.contains("filling") {
             write("＿＿＿＿＿＿")
             return
         }
-        switch tag {
+        let style = (node.attributes["style"] ?? "").replacingOccurrences(of: " ", with: "").lowercased()
+        let script = tag == "sup" || style.contains("vertical-align:super") ? "sup"
+            : tag == "sub" || style.contains("vertical-align:sub") ? "sub" : tag
+        switch script {
         case "img":
             if let src = imageSource(node) {
                 imageURLs.append(src)
@@ -292,7 +299,7 @@ struct MarkdownRenderer {
         case "sub", "sup":
             let inner = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !inner.isEmpty, inner.count <= 8, !inner.contains("$"), !Self.hasImage(node) {
-                write("$" + (tag == "sub" ? "_" : "^") + "{\(Self.texEscape(inner))}$")
+                write("${}" + (script == "sub" ? "_" : "^") + "{\(Self.texEscape(inner))}$")
             } else {
                 renderChildren(node.children)
             }
@@ -301,7 +308,9 @@ struct MarkdownRenderer {
             if inner.isEmpty || Self.hasImage(node) || inner.contains("$") {
                 renderChildren(node.children)
             } else {
-                write("**" + Self.escape(Self.collapse(inner)) + "**")
+                write("**")
+                renderChildren(node.children)
+                write("**")
             }
         default:
             // 21 世纪教育网的选项是一串 span，每个选项单独一行。

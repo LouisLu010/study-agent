@@ -33,12 +33,12 @@
       try {
         html = window.katex.renderToString(tex, {
           displayMode: display,
-          throwOnError: false,
+          throwOnError: true,
           strict: 'ignore',
           output: 'html',
         });
       } catch (error) {
-        html = '<code>' + escapeHTML(tex) + '</code>';
+        html = '<span class="katex-error" title="' + escapeHTML(String(error.message || error)) + '">' + escapeHTML(tex) + '</span>';
       }
       // 满了只丢最早放进去的那个。以前整个清空：公式多的长回答生成到一半，缓存一清，
       // 还在写的部分里所有公式都要重新排一遍，那一下特别慢。

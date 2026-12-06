@@ -33,7 +33,7 @@ final class CompilationQuestionReviewer {
         let number: String
     }
 
-    private static let reviewVersion = "1"
+    private static let reviewVersion = "2-math"
     private let session: CompilationBatchSession
     private let context: ModelContext
 
@@ -51,7 +51,7 @@ final class CompilationQuestionReviewer {
         var reviewed: [Reviewed] = []
         for batch in Self.batches(candidates) {
             try Task.checkCancellation()
-            session.log(.step, "复核原题：\(paper.shortTitle.isEmpty ? paper.title : paper.shortTitle)，共 \(batch.count) 题")
+            session.log(.step, "检查题目与公式格式：\(paper.shortTitle.isEmpty ? paper.title : paper.shortTitle)，共 \(batch.count) 题")
             let reply = try await session.reply(to: CompilationQuestionReview.request(
                 model: session.model.modelID, paper: paper, request: session.compilation.request, candidates: batch
             ))
@@ -61,12 +61,12 @@ final class CompilationQuestionReviewer {
     }
 
     /// 旧题和复用题共用此入口；失败保留原文，成功后才记录最终内容的指纹。
-    func ensureReviewed(_ questions: [ExamQuestion]) async throws {
+    func ensureReviewed(_ questions: [ExamQuestion], force: Bool = false) async throws {
         try Task.checkCancellation()
         var seen = Set<UUID>()
         var order: [PaperKey] = []
         var groups: [PaperKey: [Snapshot]] = [:]
-        for question in questions where seen.insert(question.id).inserted && !Self.hasCurrentReview(question) {
+        for question in questions where seen.insert(question.id).inserted && (force || !Self.hasCurrentReview(question)) {
             guard question.modelContext === context, !question.isDeleted else { throw ReviewError.contentChanged }
             let key = PaperKey(title: question.paperTitle, year: question.year)
             if groups[key] == nil { order.append(key) }

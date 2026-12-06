@@ -390,14 +390,18 @@ struct CompilationDetailView: View {
                     get: { compilation.includeAnswers },
                     set: { compilation.includeAnswers = $0; compilation.pdfData = nil; try? context.save() }
                 ))
-                Button("检查并清理题目", systemImage: "checkmark.shield") {
+                Button("检查题目与公式格式", systemImage: "checkmark.shield") {
                     reviewQuestions()
                 }
                 .disabled(isMakingPDF || isReviewing || questions.isEmpty || isRunning)
                 Button(compilation.pdfData == nil ? "生成 PDF" : "重新生成 PDF", systemImage: "doc.richtext", action: makePDF)
                     .disabled(isMakingPDF || isReviewing || questions.isEmpty || isRunning)
                 if isMakingPDF || isReviewing {
-                    HStack { ProgressView(); Text(isReviewing ? "正在检查题目…" : "正在排版…").foregroundStyle(.secondary) }
+                    HStack {
+                        ProgressView()
+                        Text(isReviewing ? (isMakingPDF ? "正在检查公式并补全答案…" : "正在检查题目与公式…") : "正在排版…")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 if let data = compilation.pdfData {
                     Button("查看和分享 PDF", systemImage: "square.and.arrow.up") {
@@ -405,6 +409,7 @@ struct CompilationDetailView: View {
                     }
                 }
             } footer: {
+                Text("生成前检查公式格式；勾选附答案时，缺失的答案由模型补全并标为 AI 解析，统一放在末尾。")
                 if let date = compilation.pdfGeneratedAt, compilation.pdfData != nil {
                     Text("生成于 \(date.formatted(date: .abbreviated, time: .shortened))")
                 }
@@ -427,7 +432,7 @@ struct CompilationDetailView: View {
             defer { isMakingPDF = false; isReviewing = false }
             do {
                 isReviewing = true
-                try await center.reviewQuestions(compilation, context: context)
+                try await center.preparePDF(compilation, context: context)
                 isReviewing = false
                 let snapshot = CompilationPDF.document(for: compilation)
                 let data = try await CompilationPDF.make(snapshot)
@@ -445,7 +450,7 @@ struct CompilationDetailView: View {
         Task {
             defer { isReviewing = false }
             do {
-                try await center.reviewQuestions(compilation, context: context)
+                try await center.reviewQuestions(compilation, context: context, force: true)
             } catch {
                 errorMessage = "题目检查未完成：\(error.localizedDescription)"
             }
@@ -513,6 +518,7 @@ struct ExamQuestionDetailView: View {
     @State private var draftAnswer = ""
     @State private var previewID = UUID()
     @State private var addedToMistakes = false
+    @State private var canvasDraft: CanvasDraft?
 
     private var isBusy: Bool { center.isBusy(question) }
 
@@ -589,6 +595,10 @@ struct ExamQuestionDetailView: View {
                             addedToMistakes = true
                         }
                         .disabled(addedToMistakes || question.content.isEmpty)
+                        Button("加入画布…", systemImage: "rectangle.3.group") {
+                            canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.question(question), context: context)])
+                        }
+                        .disabled(question.content.isEmpty)
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -596,6 +606,7 @@ struct ExamQuestionDetailView: View {
             }
         }
         .onChange(of: showsPreview) { previewID = UUID() }
+        .addToCanvasSheet($canvasDraft)
     }
 
     @ViewBuilder

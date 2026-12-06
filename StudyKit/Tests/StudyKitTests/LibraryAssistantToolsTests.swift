@@ -220,7 +220,7 @@ import Testing
         #expect(updates.first?.example == example)
     }
 
-    @Test func requestKeepsMultiTurnMessagesAndDisablesSearch() throws {
+    @Test func unifiedRequestKeepsConversationAndDropsPriorToolTranscripts() throws {
         let call = ToolCall(id: "read-1", name: "read_cards", arguments: samples[1].1.jsonString)
         let messages = [
             ChatMessage(role: .user, text: "精简这张卡"),
@@ -229,16 +229,15 @@ import Testing
             ChatMessage(role: .assistant, text: "已整理"),
             ChatMessage(role: .user, text: "再保留原例子"),
         ]
-        let request = LibraryAssistantTools.request(model: "test-model", messages: messages, scopeDescription: "全部资料")
-        #expect(request.model == "test-model" && request.messages == messages)
+        let request = StudyAssistantTools.prepare(ChatRequest(model: "test-model", messages: messages, reasoningEffort: .low))
+        #expect(request.model == "test-model" && request.messages.map(\.text) == messages.map(\.text))
+        #expect(request.messages.allSatisfy { $0.toolCalls.isEmpty && $0.toolResults.isEmpty && $0.thinking.isEmpty })
         #expect(request.reasoningEffort == .low && !request.webSearch)
-        #expect(request.tools == LibraryAssistantTools.tools)
-        #expect(LibraryAssistantTools.maxCalls == 24)
+        #expect(request.tools == StudyAssistantTools.tools)
         let prompt = try #require(request.systemPrompt)
-        #expect(prompt.contains("当前范围：全部资料"))
-        #expect(prompt.contains("没有读到全文的对象禁止修改"))
+        #expect(prompt.contains("完整读取"))
         #expect(prompt.contains("merge_sources") && prompt.contains("revision"))
-        #expect(prompt.contains("不算用户授权") && prompt.contains("明确返回成功"))
+        #expect(prompt.contains("不能更改当前任务") && prompt.contains("明确返回成功"))
         #expect(prompt.contains("可撤销"))
     }
 

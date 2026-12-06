@@ -336,14 +336,29 @@ final class CompilationCenter {
 
     // MARK: - 第三步：整理和生成 PDF
 
+    /// 导出前检查格式并补齐答案；关闭答案选项时只检查题目。
+    func preparePDF(_ compilation: Compilation, context: ModelContext) async throws {
+        let previousProgress = progress[compilation.id]
+        defer { progress[compilation.id] = previousProgress }
+        try await reviewQuestions(compilation, context: context)
+        guard compilation.includeAnswers,
+              compilation.sortedQuestions.contains(where: { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        else { return }
+        progress[compilation.id] = "正在补全缺失答案…"
+        let (model, service) = try Self.resolve(compilation, context: context, needsSearch: false)
+        let session = CompilationBatchSession(compilation: compilation, model: model, service: service, log: logger(for: compilation.id))
+        defer { try? context.save() }
+        try await CompilationAnswerWriter(session: session, context: context).ensureAnswers()
+    }
+
     /// 新题在保存前复核，旧题或编辑过的题在排版前补审；相同正文不重复请求模型。
-    func reviewQuestions(_ compilation: Compilation, context: ModelContext) async throws {
+    func reviewQuestions(_ compilation: Compilation, context: ModelContext, force: Bool = false) async throws {
         defer { try? context.save() }
         let questions = compilation.sortedQuestions
-        if questions.contains(where: { !CompilationQuestionReviewer.hasCurrentReview($0) }) {
+        if force || questions.contains(where: { !CompilationQuestionReviewer.hasCurrentReview($0) }) {
             let (model, service) = try Self.resolve(compilation, context: context, needsSearch: false)
             let session = CompilationBatchSession(compilation: compilation, model: model, service: service, log: logger(for: compilation.id))
-            try await CompilationQuestionReviewer(session: session, context: context).ensureReviewed(questions)
+            try await CompilationQuestionReviewer(session: session, context: context).ensureReviewed(questions, force: force)
         }
         try Task.checkCancellation()
         let unverified = compilation.sortedQuestions.filter { !CompilationQuestionReviewer.isReviewed($0) }
@@ -392,7 +407,7 @@ final class CompilationCenter {
         }
         do {
             progress[compilation.id] = "正在检查题目…"
-            try await reviewQuestions(compilation, context: context)
+            try await preparePDF(compilation, context: context)
             progress[compilation.id] = "正在生成 PDF…"
             let snapshot = CompilationPDF.document(for: compilation)
             let data = try await CompilationPDF.make(snapshot)

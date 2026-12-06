@@ -6,6 +6,73 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct RendererIdentityTests {
+    @Test func conicEquationsRenderCompleteBranchesAndExtendWhenZoomingOut() async throws {
+        let page = try RendererTestPage(messageID: UUID(), content: """
+        ```graph
+        {
+          "xRange": [-8, 8], "yRange": [-6, 6],
+          "functions": [{"expr": "x^2+y^2=4", "label": "圆"}],
+          "equations": [
+            {"expr": "x^2/9+y^2/4=1", "label": "椭圆"},
+            {"expr": "x^2/4-y^2/9=1", "label": "双曲线"},
+            {"expr": "y^2=4x", "label": "抛物线"},
+            {"expr": "2x^2+2xy+2y^2=6", "label": "旋转椭圆"},
+            {"expr": "x=2", "label": "竖直线"}
+          ]
+        }
+        ```
+        """)
+        defer { page.close() }
+        try await page.waitForGraph(curves: 6)
+        let curves = try await page.graphCurves()
+        let residuals: [(Double, Double) -> Double] = [
+            { x, y in x * x / 9 + y * y / 4 - 1 },
+            { x, y in x * x / 4 - y * y / 9 - 1 },
+            { x, y in y * y - 4 * x },
+            { x, y in 2 * x * x + 2 * x * y + 2 * y * y - 6 },
+            { x, _ in x - 2 },
+            { x, y in x * x + y * y - 4 }
+        ]
+        #expect(curves.count == residuals.count)
+        for (points, residual) in zip(curves, residuals) {
+            #expect(points.count > 10)
+            #expect(points.allSatisfy { abs(residual($0[0], $0[1])) < 0.001 })
+            #expect(points.contains { $0[1] > 1 })
+            #expect(points.contains { $0[1] < -1 })
+        }
+        #expect(curves[1].contains { $0[0] < -2 })
+        #expect(curves[1].contains { $0[0] > 2 })
+        #expect(curves[5].contains { $0[0] < -1.9 })
+        #expect(curves[5].contains { $0[0] > 1.9 })
+        let previousExtent = curves[1].map { abs($0[0]) }.max() ?? 0
+        try await page.zoomGraphOut()
+        let expanded = try await page.graphCurves()
+        let nextExtent = expanded[1].map { abs($0[0]) }.max() ?? 0
+        #expect(nextExtent > previousExtent)
+    }
+
+    @Test func longStreamingReplyCoalescesUpdatesAndRendersTheLastChunk() async throws {
+        let messageID = UUID()
+        let page = try RendererTestPage(messageID: messageID, content: "开始阅读", isStreaming: true)
+        defer { page.close() }
+        try await page.waitForText("开始阅读")
+        page.holdRenderCompletions()
+        var content = "开始阅读\n\n"
+        page.update(messageID: messageID, content: content + "第一段", isStreaming: true)
+        try await page.waitForHeldRenderCompletions(1)
+        let requests = page.renderRequestCount
+        for index in 0..<200 {
+            content += "\n\n### 第 \(index) 项\n\n定义域、导数与单调性：$f'(x) < 0$。"
+            page.update(messageID: messageID, content: content, isStreaming: true)
+        }
+        #expect(page.renderRequestCount == requests)
+        content += "\n\n完整长回复末尾。"
+        page.update(messageID: messageID, content: content)
+        page.releaseRenderCompletions()
+        try await page.waitForText("完整长回复末尾。")
+        #expect(page.renderRequestCount <= requests + 2)
+    }
+
     @Test func changingMessageReloadsRendererAndClearsQuizAnswer() async throws {
         let firstID = UUID()
         let page = try RendererTestPage(
@@ -335,6 +402,30 @@ private final class RendererTestPage {
     func waitForText(_ text: String) async throws {
         let expected = try json(text)
         try await waitForJavaScript("document.getElementById('content')?.textContent.includes(\(expected))")
+    }
+
+    func waitForGraph(curves count: Int) async throws {
+        try await waitForJavaScript("""
+            document.querySelector('.sa-component[data-type="graph"]')?.board?.objectsList
+                .filter(object => object.elType === 'implicitcurve' && object.dataX.filter(Number.isFinite).length > 10).length === \(count)
+            """)
+    }
+
+    func graphCurves() async throws -> [[[Double]]] {
+        let result = try await evaluate("""
+            JSON.stringify(document.querySelector('.sa-component[data-type="graph"]').board.objectsList
+                .filter(object => object.elType === 'implicitcurve')
+                .map(object => object.dataX.map((x, index) => [x, object.dataY[index]])
+                    .filter(point => point.every(Number.isFinite))))
+            """)
+        return try JSONDecoder().decode([[[Double]]].self, from: Data(result.utf8))
+    }
+
+    func zoomGraphOut() async throws {
+        _ = try await evaluate("""
+            document.querySelector('.sa-component[data-type="graph"]').board.zoomOut();
+            JSON.stringify(true);
+            """)
     }
 
     func waitForResultCount(_ count: Int) async throws {

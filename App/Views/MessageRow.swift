@@ -44,6 +44,7 @@ private struct UserMessageView: View {
     let canEdit: Bool
     let onEdit: () -> Void
     let onAddToMistakes: (() -> Void)?
+    @State private var canvasDraft: CanvasDraft?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -91,7 +92,11 @@ private struct UserMessageView: View {
             if let onAddToMistakes {
                 Button("加入错题本", systemImage: "exclamationmark.bubble", action: onAddToMistakes)
             }
+            Button("加入画布…", systemImage: "rectangle.3.group") {
+                canvasDraft = CanvasDraft(materials: [StudyMaterialStore.message(message)])
+            }
         }
+        .addToCanvasSheet($canvasDraft)
     }
 }
 
@@ -117,6 +122,7 @@ private struct AssistantMessageView: View {
     /// 每点一次收藏加一，只在点按时播放图标动画（打开页面时读到已收藏不播放）。
     @State private var bookmarkTaps = 0
     @State private var noteDraft: NoteDraftRequest?
+    @State private var canvasDraft: CanvasDraft?
     /// 正在全屏显示的组件，和它在这条消息里的组件键。
     @State private var fullscreen: FullscreenComponent?
     @State private var fullscreenKey: String?
@@ -157,6 +163,12 @@ private struct AssistantMessageView: View {
             // 出处卡片横排在正文上方（第八版），拿到出处就显示。复制和导出 Markdown 仍在末尾附文字版出处。
             if let search, !search.displayedSources.isEmpty {
                 SourceStripView(sources: search.displayedSources, numbered: !search.sources.isEmpty)
+            }
+            if !message.studyReferences.isEmpty {
+                StudyReferenceStrip(references: message.studyReferences)
+            }
+            if isStreaming, let id = message.conversation?.id, let activity = generation.studyActivity[id] {
+                Text(activity).font(.caption).foregroundStyle(.secondary)
             }
 
             if !message.reasoning.isEmpty {
@@ -273,6 +285,7 @@ private struct AssistantMessageView: View {
         .sheet(item: $noteDraft) { request in
             NoteDraftSheet(request: request)
         }
+        .addToCanvasSheet($canvasDraft)
         .fullScreenCover(item: $fullscreen, onDismiss: {
             // 全屏页里改过的参数、拖过的点交回给正文里的组件。
             if let key = fullscreenKey {
@@ -374,7 +387,7 @@ private struct AssistantMessageView: View {
     private var copyAndRegenerate: some View {
             Button {
                 // 组件代码块换成可读的文字再复制。
-                var text = PlainTextExporter.plainText(from: message.content)
+                var text = PlainTextExporter.plainText(from: message.contentWithStudySources)
                 if let sources = message.webSearch?.sourcesText { text += "\n\n" + sources }
                 UIPasteboard.general.string = text
                 didCopy = true
@@ -413,6 +426,13 @@ private struct AssistantMessageView: View {
                 Image(systemName: "doc.text.magnifyingglass")
             }
             .accessibilityLabel("整理成资料")
+
+            Button {
+                canvasDraft = CanvasDraft(materials: [StudyMaterialStore.message(message)])
+            } label: {
+                Image(systemName: "rectangle.3.group")
+            }
+            .accessibilityLabel("加入画布")
 
             Button {
                 Task {

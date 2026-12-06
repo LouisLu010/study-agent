@@ -17,14 +17,7 @@ struct ResearchNotesView: View {
     @State private var mode = Mode.cards
     @State private var mapSubject: Subject?
     @State private var mapFocus: UUID?
-    @State private var assistant = LibraryAssistant()
-    @State private var panel: Panel?
     @State private var cleanupError: String?
-
-    private enum Panel: String, Identifiable {
-        case assistant
-        var id: String { rawValue }
-    }
 
     enum Mode: String, CaseIterable, Identifiable {
         case cards = "知识卡"
@@ -106,15 +99,12 @@ struct ResearchNotesView: View {
                 .frame(width: 200)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("资料助手", systemImage: "sparkles") {
+                Button("学习助手", systemImage: "sparkles") {
                     toasts.flush()
-                    panel = .assistant
+                    navigation.selection = .assistant
                 }
                 .accessibilityIdentifier("library-assistant-open")
             }
-        }
-        .sheet(item: $panel) { _ in
-            LibraryAssistantView(assistant: assistant)
         }
         .task {
             do { try ConceptCardStore.removeCardBasedOriginals(context: context) }
@@ -295,6 +285,7 @@ struct ResearchNoteDetailView: View {
     @State private var shareItem: ShareItem?
     @State private var errorMessage: String?
     @State private var splitRequest: NoteDraftRequest?
+    @State private var canvasDraft: CanvasDraft?
 
     private var canSplit: Bool { !cards.contains { $0.noteID == note.id } }
 
@@ -397,6 +388,9 @@ struct ResearchNoteDetailView: View {
                             UIPasteboard.general.string = plainText
                         }
                         Button("导出为 Markdown", systemImage: "square.and.arrow.up", action: export)
+                        Button("加入画布…", systemImage: "rectangle.3.group") {
+                            canvasDraft = CanvasDraft(materials: [StudyMaterialStore.record(.note(note), context: context)])
+                        }
                         if note.sourceConversationID != nil {
                             Button("查看原会话", systemImage: "bubble.left.and.text.bubble.right") {
                                 if navigation.open(conversationID: note.sourceConversationID, in: context) {
@@ -424,6 +418,7 @@ struct ResearchNoteDetailView: View {
             NoteDraftSheet(request: request)
         }
         .onDisappear { try? context.save() }
+        .addToCanvasSheet($canvasDraft)
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
                 .presentationDetents([.medium, .large])

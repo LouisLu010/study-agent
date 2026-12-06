@@ -73,6 +73,13 @@ _Avoid_: 思维链, CoT, thinking
 
 ### 学习内容
 
+**学习助手 (Study Assistant)**：
+可以跨本机会话、错题、知识卡、汇编、原题、原资料和画布查找内容的会话。按需将读取的文字交给用户选择的模型，支持分析错题、组织专题学习，以及按要求整理资料和修改学习内容。回答附可打开的本地引用，实际修改有持久化操作记录并可撤销。
+_Avoid_: 资料助手（原独立入口已合并）, 全知助手
+
+**本地引用 (Study Reference)**：
+学习助手实际读取的一条本机记录，带编号、类型、标题和原记录 ID。正文用“[资料1]”这样的标记，点击对应的资料按钮可以查看原记录。原记录删除后保留引用名称，提示原记录不可用。
+
 **公式 (Formula)**:
 消息中用 LaTeX 书写的数学表达式，分为行内公式和块级公式。
 _Avoid_: 数学式, 方程（方程只是公式的一种）
@@ -217,6 +224,50 @@ _Avoid_: 日志, 历史, 对话记录
 _Avoid_: 答案, 参考答案
 
 ### 界面
+
+<spec-entry category="coding" keywords="资料对照阅读,原文证据,理解草稿" date="2026-11-28" source="StudyKit/Sources/StudyKit/Chat/ReadingComparison.swift:3">
+
+**资料对照阅读 (Reading Comparison)**：以同一概念为中心，比较不同原文的定义、前提和结论。每条证据保留材料名称、原文位置、行号与逐字片段；理解草稿经过用户核对与确认后才能保存为知识卡。
+
+</spec-entry>
+
+<spec-entry category="coding" keywords="条件探索,变式" date="2026-11-28" source="StudyKit/Sources/StudyKit/Chat/ConditionExploration.swift:3">
+
+**条件探索 (Condition Exploration)**：保留原题，改变或去掉一个条件，查看推导和结论如何变化。
+**变式 (Variant)**：由用户确认的条件修改产生的独立题目副本，不称为原题。反例检查是 AI 推演，未找到反例不代表证明成立。
+
+</spec-entry>
+
+<spec-entry category="coding" keywords="知识缺口定位,作答证据,前置" date="2026-11-28" source="StudyKit/Sources/StudyKit/Chat/KnowledgeGap.swift:3">
+
+**知识缺口定位 (Knowledge Gap Check)**：沿知识卡的前置关联，通过少量检查题和真实作答提供补学建议。建议必须附作答证据，未作答不等于不会，单次答对不等于全面掌握。
+
+</spec-entry>
+
+<spec-entry category="coding" keywords="多解对照,学习探索" date="2026-11-28" source="StudyKit/Sources/StudyKit/Chat/SolutionComparison.swift:44">
+
+**多解对照 (Solution Comparison)**：把同一道题的不同解法按共同目标并排，显示使用条件、关键转折与原解法证据。它是保存在“学习探索”中的 AI 分析，不等同于官方答案。
+
+</spec-entry>
+
+<spec-entry category="coding" keywords="学习画布,专题,副本" date="2026-11-28" source="StudyKit/Sources/StudyKit/Persistence/CanvasModels.swift:5">
+
+**学习画布 (Study Canvas)**：持久保存一个专题的原题、知识卡、会话内容和手写的空间。每份内容是独立副本，可以自由摆放、框选并提问。它和表示知识关联的“关系图”不同。
+
+</spec-entry>
+
+<spec-entry category="coding" keywords="学习画布,回答卡,手写层,画布连线,第十七版" date="2026-11-30" source="StudyKit/Sources/StudyKit/Persistence/CanvasModels.swift:1">
+
+**回答卡 (Answer Card)**：在画布上提问后放在选中材料旁边的卡片，显示那次提问会话里最新的回答，生成完存一份正文在卡上。点"继续追问"进入会话。
+_Avoid_: 结果卡, AI 卡
+
+**手写层 (Ink Layer)**：盖在整张画布上的 PencilKit 笔迹，在"书写"模式下写，用来在卡片上圈画、批注。和单独一张的"手写"卡不同；卡片移动时，完全落在卡片上的笔迹跟着走。
+_Avoid_: 涂鸦层, 白板
+
+**画布连线 (Canvas Link)**：画布上两张卡之间带箭头的线，可以写标签（推出、对比、易混等）。只属于这张画布，和知识卡之间的"关联"无关。
+_Avoid_: 关联, 关系
+
+</spec-entry>
 
 **今天 (Today)**:
 打开 App 默认看到的页面，汇总今天要复习的错题、连续学习天数和最近的会话，也可以直接在这里提问，提问会新建一个会话。

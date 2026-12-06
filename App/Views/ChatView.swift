@@ -12,6 +12,7 @@ struct ChatView: View {
     @State private var errorMessage: String?
     @State private var editingMessage: Message?
     @State private var noteDraft: NoteDraftRequest?
+    @State private var canvasDraft: CanvasDraft?
     @State private var showInstructions = false
     @State private var shareItem: ShareItem?
     /// 正在写备注的错题。
@@ -73,6 +74,9 @@ struct ChatView: View {
                                 : AnyTransition.opacity
                         )
                     }
+                    if conversation.isStudyAssistant {
+                        StudyAssistantChangesView(conversation: conversation, isGenerating: isGenerating)
+                    }
                 }
                 .padding()
                 .frame(maxWidth: 820)
@@ -102,7 +106,18 @@ struct ChatView: View {
             }
             .overlay {
                 if messages.isEmpty {
-                    EmptyChatView { draft = $0 }
+                    if conversation.isStudyAssistant {
+                        VStack(spacing: Theme.Spacing.l) {
+                            Text("学习助手").font(.title2.bold())
+                            ForEach(StudyAssistantExamples.prompts, id: \.self) { prompt in
+                                Button(prompt) { draft = prompt }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding()
+                    } else {
+                        EmptyChatView { draft = $0 }
+                    }
                 }
             }
             .overlay(alignment: .bottom) {
@@ -126,7 +141,7 @@ struct ChatView: View {
         .sensoryFeedback(trigger: quizFeedback) { _, feedback in
             feedback.map { $0.correct ? SensoryFeedback.success : SensoryFeedback.error }
         }
-        .navigationTitle(conversation.title)
+        .navigationTitle(conversation.isStudyAssistant && conversation.title == Conversation.defaultTitle ? "学习助手" : conversation.title)
         .navigationBarTitleDisplayMode(.inline)
         // 模型名在输入框里（第八版），导航栏右边不放东西。
         // 点导航栏标题弹出的菜单：会话级别的操作。
@@ -146,6 +161,10 @@ struct ChatView: View {
             }
             Button("整理成资料", systemImage: "doc.text.magnifyingglass") {
                 noteDraft = .conversation(conversation)
+            }
+            .disabled(conversation.sortedMessages.isEmpty || isGenerating)
+            Button("加入画布…", systemImage: "rectangle.3.group") {
+                canvasDraft = CanvasDraft(materials: StudyMaterialStore.messages(of: conversation))
             }
             .disabled(conversation.sortedMessages.isEmpty || isGenerating)
             Button("导出为 Markdown", systemImage: "square.and.arrow.up") {
@@ -168,9 +187,18 @@ struct ChatView: View {
                 }
             }
         }
+        .toolbar {
+            // 从画布提问产生的会话：回到画布，定位到这次的回答卡（第十七版）。
+            if let canvasID = conversation.sourceCanvasID {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("回到画布", systemImage: "rectangle.3.group") { returnToCanvas(canvasID) }
+                }
+            }
+        }
         .sheet(item: $noteDraft) { request in
             NoteDraftSheet(request: request)
         }
+        .addToCanvasSheet($canvasDraft)
         .sheet(isPresented: $showInstructions) {
             ConversationInstructionsSheet(conversation: conversation)
         }
@@ -197,6 +225,12 @@ struct ChatView: View {
                 perform { try generation.resend(message, newText: newText, in: conversation, context: context) }
             }
         }
+    }
+
+    private func returnToCanvas(_ canvasID: UUID) {
+        let conversationID: UUID? = conversation.id
+        let answer = try? context.fetch(FetchDescriptor<CanvasItem>(predicate: #Predicate { $0.answerConversationID == conversationID })).first
+        navigation.openCanvas(canvasID, item: answer?.id)
     }
 
     /// 滚到底。中间的回答滚进屏幕时才建出 WebView、量出真实高度，内容会跟着变长，
@@ -235,14 +269,15 @@ struct ChatView: View {
             onStop: { generation.stop(conversation) },
             onImagesNotAllowed: { errorMessage = GenerationError.modelDoesNotSupportImages.localizedDescription },
             webSearchEnabled: $conversation.webSearchEnabled,
-            webSearchAllowed: conversation.model?.supportsWebSearch ?? false,
+            webSearchAllowed: !conversation.isStudyAssistant && (conversation.model?.supportsWebSearch ?? false),
             onWebSearchNotAllowed: {
                 errorMessage = "当前模型不支持联网搜索。请切换到支持的模型，或在设置里为这个模型打开\"支持联网搜索\"。"
             },
             model: $conversation.model,
             autoFocus: conversation.messages?.isEmpty ?? true,
             autoOpenCamera: navigation.cameraConversationID == conversation.id,
-            onCameraOpened: { navigation.cameraConversationID = nil }
+            onCameraOpened: { navigation.cameraConversationID = nil },
+            showsWebSearch: !conversation.isStudyAssistant
         )
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity)
