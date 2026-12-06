@@ -8,7 +8,9 @@
  *
  * --persona 给所有题加上这个人格（Prompts/personas.json 里的 id），检查换了人格后组件是否照常使用。
  * --personas 只跑人格的题（cases.json 里带 persona 的题），检查讲解方式：forbid 里的正则不能出现，
- * require 里的正则必须出现，maxChars 是正文（不含代码块）的字数上限。
+ * require 里的正则必须出现，maxChars 是正文（不含代码块）的字数上限，
+ * lead 是必须出现在正文前 leadChars 字（默认 80）里的正则，检查结论有没有放在开头。
+ * 人格是 standard 的题检查默认的回答写法：篇幅和结论先行。
  * --web 只跑联网搜索的题（cases.json 里 web 为 true 的题），检查该搜时搜了、不该搜时没搜、回答带出处。
  * 搜索格式和 App 一样按模型 ID 判断：带 deepseek 的用 deepseek_web_search 工具，其余用 web_search_options。
  *
@@ -71,6 +73,10 @@ function checkPersona(testCase, content) {
     if (!new RegExp(pattern).test(content)) problems.push('缺少 /' + pattern + '/');
   });
   if (testCase.maxChars && prose.length > testCase.maxChars) problems.push('正文 ' + prose.length + ' 字，超过 ' + testCase.maxChars);
+  if (testCase.lead) {
+    const head = prose.trim().slice(0, testCase.leadChars || 80);
+    if (!new RegExp(testCase.lead).test(head)) problems.push('前 ' + (testCase.leadChars || 80) + ' 字里没有 /' + testCase.lead + '/');
+  }
   return problems;
 }
 

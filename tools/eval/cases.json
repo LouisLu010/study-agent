@@ -618,5 +618,74 @@
       "评分[:：]",
       "\\d+\\s*/\\s*10\\s*分"
     ]
+  },
+  {
+    "id": "brief-yesno",
+    "persona": "standard",
+    "prompt": "0 是偶数吗？",
+    "maxChars": 200,
+    "lead": "是",
+    "leadChars": 20
+  },
+  {
+    "id": "brief-fact",
+    "persona": "standard",
+    "prompt": "真空中的光速是多少？",
+    "maxChars": 200,
+    "lead": "3(\\.0+)?\\s*(\\\\times|×)\\s*10|299\\s*(\\\\,)?\\s*792",
+    "leadChars": 60
+  },
+  {
+    "id": "brief-definition",
+    "persona": "standard",
+    "prompt": "什么是质数？",
+    "maxChars": 350,
+    "lead": "1|两个|因数|约数",
+    "leadChars": 60
+  },
+  {
+    "id": "brief-why",
+    "persona": "standard",
+    "prompt": "为什么天空是蓝色的？",
+    "maxChars": 500,
+    "lead": "散射",
+    "leadChars": 80,
+    "allow": [
+      "graph"
+    ]
+  },
+  {
+    "id": "brief-solve",
+    "persona": "standard",
+    "prompt": "解方程 2x + 3 = 11",
+    "allow": [
+      "steps"
+    ],
+    "maxChars": 250,
+    "lead": "x\\s*=\\s*4",
+    "leadChars": 80
+  },
+  {
+    "id": "brief-compare",
+    "persona": "standard",
+    "prompt": "动能和动量有什么区别？",
+    "allow": [
+      "chart"
+    ],
+    "maxChars": 700,
+    "lead": "标量|矢量",
+    "leadChars": 120
+  },
+  {
+    "id": "brief-physics",
+    "persona": "standard",
+    "prompt": "一个物体从 20 m 高处由静止自由下落，落地时速度多大？g 取 10 m/s²。",
+    "allow": [
+      "simulation",
+      "steps"
+    ],
+    "maxChars": 350,
+    "lead": "20\\s*(\\\\[,;! ]|~|\\s)*(\\\\(text|mathrm)\\{\\s*)?m\\s*/\\s*s",
+    "leadChars": 100
   }
 ]
