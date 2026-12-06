@@ -192,3 +192,33 @@ test('未填写和隐藏的图形标签保持原有显示规则', () => {
   assert.equal(segment.attributes.name, '');
   assert.equal(segment.attributes.withLabel, false);
 });
+
+test('图中的滑块、重合提示和解释按钮使用同一份实时状态', () => {
+  const page = setup();
+  const parsed = core.parseGraphSpec(JSON.stringify({
+    params: [{ name: 'm', min: -2, max: 2, value: -1 }],
+    functions: [{ expr: 'x^2' }, { expr: 'm*x+2' }],
+    points: [{ x: -1, y: 1, label: 'A' }, { x: 2, y: 4, label: 'B' },
+      { x: '(m+sqrt(m^2+8))/2', y: '((m+sqrt(m^2+8))/2)^2', label: 'P' },
+      { x: '(m-sqrt(m^2+8))/2', y: '((m-sqrt(m^2+8))/2)^2', label: 'Q' }],
+    readouts: [{ label: '横坐标和', value: 'm+1' }],
+  }));
+  assert.equal(parsed.ok, true, parsed.error);
+  const asks = [], states = [];
+  page.definitions.graph.draw(page.root, parsed.value, { ...context, canAsk: true, ask: text => asks.push(text), setState: state => states.push(state) });
+  const notice = page.root.querySelector('.graph-overlap-notice');
+  assert.equal(notice.hidden, true);
+  const slider = page.root.querySelector('input');
+  slider.value = '1';
+  slider.dispatchEvent({ type: 'input' });
+  slider.dispatchEvent({ type: 'change' });
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /只有 2 个不同点/);
+  assert.equal(page.root.querySelector('.graph-readout-value').textContent, '2');
+  assert.equal(states.at(-1).m, 1);
+  page.root.querySelector('.graph-ask').click();
+  assert.match(asks[0], /当前参数：m=1[\s\S]*只有 2 个不同点/);
+  page.root.querySelector('.graph-reset').click();
+  assert.equal(notice.hidden, true);
+  assert.equal(states.at(-1), null);
+});

@@ -81,7 +81,7 @@
           ctx.ask('分步讲解' + (spec.title ? '「' + spec.title + '」' : '') + '的第 ' + (i + 1) + ' 步' + name +
             '我没看懂：' + summarize(step.content) + '\n能换一种方式，再详细讲讲这一步吗？');
         });
-        item.appendChild(ask);
+        if (ctx.canAsk) item.appendChild(ask);
         list.appendChild(item);
       });
 

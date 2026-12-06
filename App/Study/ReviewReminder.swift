@@ -27,7 +27,7 @@ enum ReviewReminder {
 
     static func reschedule(in context: ModelContext) {
         let mistakes = (try? context.fetch(FetchDescriptor<Mistake>(predicate: #Predicate { $0.masteredAt == nil }))) ?? []
-        let dueDates = mistakes.map(\.dueAt)
+        let dueDates = mistakes.filter { !$0.hasQuizAnswerConflict }.map(\.dueAt)
         let enabled = isEnabled
         let minutes = minutes
         Task {

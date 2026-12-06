@@ -53,12 +53,14 @@ struct MessageWebView: UIViewRepresentable {
     /// 组件状态变化。state 为 nil 表示复位。
     var onComponentState: (String, Any?) -> Void = { _, _ in }
     /// 组件里的"问问 AI"按钮。
-    var onAsk: (String) -> Void = { _ in }
+    var onAsk: ((String) -> Void)?
     var onRegenerate: () -> Void = {}
     /// 测验里答完一道题：{ question, answer, correct }。
     var onQuizResult: ([String: Any]) -> Void = { _ in }
     /// 答错的题会自动加入错题本时为 true，测验组件会在结果里提示一句。
     var recordsMistakes = false
+    /// 一轮正式复习只允许首次作答；历史错题详情也不能重做并改变历史显示。
+    var canRedoQuiz = true
     /// 放在浅灰底的分组页面上时为 true，组件卡片改成白色。
     var groupedSurface = false
     /// 外面用来截长图的引用。
@@ -331,7 +333,7 @@ struct MessageWebView: UIViewRepresentable {
                     let state = {};
                     try { state = stateJSON ? JSON.parse(stateJSON) : {}; } catch (e) {}
                     window.StudyRenderer.render(text, streaming, {
-                        state, canRegenerate, recordsMistakes, grouped, fullscreen, canFullscreen, canRepair, repairing, repairFailed,
+                        state, canRegenerate, recordsMistakes, canAsk, canRedoQuiz, grouped, fullscreen, canFullscreen, canRepair, repairing, repairFailed,
                     });
                     """,
                     arguments: Self.repairArguments(repair).merging([
@@ -340,6 +342,8 @@ struct MessageWebView: UIViewRepresentable {
                         "stateJSON": parent?.componentStateJSON ?? "",
                         "canRegenerate": canRegenerate,
                         "recordsMistakes": parent?.recordsMistakes ?? false,
+                        "canAsk": parent?.onAsk != nil,
+                        "canRedoQuiz": parent?.canRedoQuiz ?? true,
                         "grouped": parent?.groupedSurface ?? false,
                         "fullscreen": parent?.fullscreenSurface ?? false,
                         "canFullscreen": parent?.onFullscreen != nil,
@@ -383,7 +387,7 @@ struct MessageWebView: UIViewRepresentable {
                 parent?.onComponentState(key, payload["state"])
             case "ask":
                 if let text = body as? String, !text.isEmpty {
-                    parent?.onAsk(text)
+                    parent?.onAsk?(text)
                 }
             case "quizResult":
                 if let payload = body as? [String: Any] {

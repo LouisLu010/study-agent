@@ -11,6 +11,7 @@ struct ReviewSessionView: View {
     @State private var queue: [Mistake] = []
     @State private var position = 0
     @State private var correctCount = 0
+    @State private var reviewedCount = 0
     @State private var didStart = false
     /// 当前这道题的结果，nil 表示还没答。
     @State private var answered: Bool?
@@ -62,35 +63,45 @@ struct ReviewSessionView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-                switch mistake.kind {
-                case .quiz:
-                    RenderedContentView(
-                        id: cardID,
-                        content: mistake.quizMarkdown,
-                        onQuizResult: { payload in
-                            guard answered == nil else { return }
-                            record(mistake, correct: (payload["correct"] as? NSNumber)?.boolValue ?? false)
-                        }
-                    )
-                case .manual:
-                    ManualQuestionView(mistake: mistake)
-                    if showSolution {
-                        Divider()
-                        Text("解答").font(.headline)
-                        RenderedContentView(id: cardID, content: mistake.solution, componentStateJSON: mistake.solutionStateJSON)
-                        if answered == nil {
-                            HStack(spacing: 12) {
-                                Button("还不会") { record(mistake, correct: false) }
-                                    .buttonStyle(.bordered)
-                                Button("会了") { record(mistake, correct: true) }
-                                    .buttonStyle(.borderedProminent)
+                if mistake.hasQuizAnswerConflict && answered == nil {
+                    Label("这道题的标准答案有冲突，核对后再复习。", systemImage: "exclamationmark.triangle")
+                    Button("跳过这道题") { next() }.buttonStyle(.borderedProminent)
+                } else {
+                    switch mistake.kind {
+                    case .quiz:
+                        RenderedContentView(
+                            id: cardID,
+                            content: mistake.quizMarkdown,
+                            onQuizResult: { payload in
+                                guard answered == nil else { return }
+                                record(mistake, correct: (payload["correct"] as? NSNumber)?.boolValue ?? false)
+                            },
+                            onAsk: { ask($0, about: mistake) },
+                            canRedoQuiz: false
+                        )
+                    case .manual:
+                        ManualQuestionView(mistake: mistake)
+                        if showSolution {
+                            Divider()
+                            Text("解答").font(.headline)
+                            RenderedContentView(
+                                id: cardID, content: mistake.solution, componentStateJSON: mistake.solutionStateJSON,
+                                onAsk: { ask($0, about: mistake) }, canRedoQuiz: false
+                            )
+                            if answered == nil {
+                                HStack(spacing: 12) {
+                                    Button("还不会") { record(mistake, correct: false) }
+                                        .buttonStyle(.bordered)
+                                    Button("会了") { record(mistake, correct: true) }
+                                        .buttonStyle(.borderedProminent)
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
+                        } else {
+                            Button("看解答") { showSolution = true }
+                                .buttonStyle(.borderedProminent)
+                                .frame(maxWidth: .infinity)
                         }
-                    } else {
-                        Button("看解答") { showSolution = true }
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
                     }
                 }
 
@@ -126,16 +137,18 @@ struct ReviewSessionView: View {
     }
 
     private var finished: some View {
-        OrbEmptyState(title: "复习完成", message: "这一轮复习了 \(queue.count) 道题，答对 \(correctCount) 道。")
+        OrbEmptyState(title: "复习完成", message: "这一轮复习了 \(reviewedCount) 道题，答对 \(correctCount) 道。")
     }
 
     // MARK: - 操作
 
     private func record(_ mistake: Mistake, correct: Bool) {
+        guard !mistake.hasQuizAnswerConflict else { return }
         ReviewSchedule.record(mistake, correct: correct)
         context.insert(StudyEvent(kind: .review, correct: correct, subject: mistake.subjectRaw, topic: mistake.topic))
         try? context.save()
         if correct { correctCount += 1 }
+        reviewedCount += 1
         answered = correct
         ReviewReminder.reschedule(in: context)
     }
@@ -152,9 +165,23 @@ struct ReviewSessionView: View {
             try StudyCenter.startConversation(
                 title: "练习：" + (mistake.topic.isEmpty ? "类似题" : mistake.topic),
                 prompt: MistakePrompts.similar(to: mistake),
+                images: try MistakePrompts.images(for: mistake),
                 context: context,
                 generation: generation,
                 navigation: navigation
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func ask(_ text: String, about mistake: Mistake) {
+        do {
+            try StudyCenter.startConversation(
+                title: "提问：" + (mistake.topic.isEmpty ? "错题" : mistake.topic),
+                prompt: MistakePrompts.followUp(text, about: mistake),
+                images: try MistakePrompts.images(for: mistake),
+                context: context, generation: generation, navigation: navigation
             )
         } catch {
             errorMessage = error.localizedDescription

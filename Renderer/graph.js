@@ -188,6 +188,17 @@
       refresh();
       ctx.setState(null);
     });
+    const overlapNotice = document.createElement('div');
+    overlapNotice.className = 'graph-overlap-notice';
+    overlapNotice.setAttribute('role', 'status');
+    panel.appendChild(overlapNotice);
+    if (ctx.canAsk) {
+      const ask = document.createElement('button');
+      ask.className = 'sa-button graph-ask';
+      ask.textContent = '解释当前状态';
+      ask.addEventListener('click', () => ctx.ask(core.graphStatePrompt(spec, values)));
+      panel.appendChild(ask);
+    }
     panel.appendChild(reset);
     container.appendChild(panel);
 
@@ -210,6 +221,13 @@
         const parts = r.values.map((fn) => core.formatNumber(fn(values), 2));
         readoutRows[i].textContent = r.pair ? '(' + parts.join(', ') + ')' : parts[0];
       });
+      const state = core.graphState(spec, values);
+      const notices = [];
+      if (state.overlaps.length) notices.push('点重合：' + state.overlaps.map((group) => group.join('、')).join('；') +
+        '，只有 ' + state.distinctPointCount + ' 个不同点（数值近似）');
+      if (state.undefinedPoints.length) notices.push('当前未定义：' + state.undefinedPoints.join('、'));
+      overlapNotice.hidden = notices.length === 0;
+      overlapNotice.textContent = notices.join('；');
       reset.hidden = isDefault();
     }
 
@@ -345,7 +363,7 @@
       }, labelAttributes(p.label, { offset: [6, 8] })));
     });
 
-    if (spec.params.length || spec.readouts.length) {
+    if (spec.params.length || spec.readouts.length || spec.points.length > 1) {
       buildControls(container, spec, values, board, ctx);
     }
 
@@ -377,6 +395,11 @@
     tip.className = 'graph-tip';
     tip.hidden = true;
     box.appendChild(tip);
+    const touchNotice = document.createElement('div');
+    touchNotice.className = 'graph-overlap-notice graph-touch-notice';
+    touchNotice.setAttribute('role', 'status');
+    touchNotice.hidden = true;
+    container.appendChild(touchNotice);
 
     function toScreen(x, y) {
       return [board.origin.scrCoords[1] + x * board.unitX, board.origin.scrCoords[2] - y * board.unitY];
@@ -402,6 +425,10 @@
       const found = core.graphKeyPoints(visible.map((c) => c.fn), x1, x2)
         .filter((p) => p.y <= y1 && p.y >= y2)
         .map((p) => Object.assign(p, { curve: visible[p.curves[0]] }));
+      const touching = found.filter((p) => p.touching).slice(0, MAX_KEY_POINTS);
+      touchNotice.hidden = touching.length === 0;
+      touchNotice.textContent = touching.length ? '检测到切触点（数值近似）：' + touching.map((p) =>
+        '(' + core.formatNumber(p.x, 4) + ', ' + core.formatNumber(p.y, 4) + ')').join('；') : '';
       const modelPoints = spec.points.map((p) => toScreen(p.xAt(values), p.yAt(values)));
       const cx = (x1 + x2) / 2;
       const order = { max: 0, min: 0, intersection: 1, zero: 2 };
@@ -410,7 +437,7 @@
           const [sx, sy] = toScreen(p.x, p.y);
           return !modelPoints.some(([mx, my]) => Math.hypot(mx - sx, my - sy) < 12);
         })
-        .sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(a.x - cx) - Math.abs(b.x - cx))
+        .sort((a, b) => (a.touching ? -1 : order[a.kind]) - (b.touching ? -1 : order[b.kind]) || Math.abs(a.x - cx) - Math.abs(b.x - cx))
         .slice(0, MAX_KEY_POINTS);
       pool.forEach((point, i) => {
         const p = shown[i];
@@ -426,7 +453,7 @@
 
     function showTip(p) {
       const [sx, sy] = toScreen(p.x, p.y);
-      tip.textContent = KIND_NAMES[p.kind] + '  (' + core.formatNumber(p.x, 2) + ', ' + core.formatNumber(p.y, 2) + ')';
+      tip.textContent = (p.touching ? '切触点（数值近似）' : KIND_NAMES[p.kind]) + '  (' + core.formatNumber(p.x, 2) + ', ' + core.formatNumber(p.y, 2) + ')';
       tip.hidden = false;
       const w = box.clientWidth;
       tip.style.left = Math.min(Math.max(4, sx - tip.offsetWidth / 2), w - tip.offsetWidth - 4) + 'px';

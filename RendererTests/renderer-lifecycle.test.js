@@ -83,3 +83,26 @@ test('数值格式错误不会锁定题目或发送作答结果', () => {
   assert.equal(results(page).length, 1);
   assert.equal(results(page)[0].correct, true);
 });
+
+test('正式复习保留首次作答、问问 AI 可用且没有重做入口', () => {
+  const page = createBrowser();
+  page.window.StudyRenderer.render(quiz('18g 水是多少 mol？', 1), false, { canAsk: true, canRedoQuiz: false });
+  submit(page, '2');
+  assert.equal(results(page).length, 1);
+  assert.equal(page.root.querySelector('.quiz-footer').querySelector('button'), null);
+  page.root.querySelector('.quiz-ask').click();
+  assert.match(page.messages.find(message => message.name === 'ask').body, /18g 水[\s\S]*我答的是 2/);
+  const noAskPage = createBrowser();
+  noAskPage.window.StudyRenderer.render(quiz('18g 水是多少 mol？', 1), false, { canAsk: false });
+  submit(noAskPage, '2');
+  assert.equal(noAskPage.root.querySelector('.quiz-ask'), null);
+});
+
+test('超出范围的模拟显示专门提示，不挂载模拟或请求自动修复', () => {
+  const page = createBrowser(['renderer.js', 'components.js', 'simulation.js']);
+  page.window.StudyRenderer.render('```simulation\n{"kind":"projectile","params":{"v0":60,"angle":45,"g":10}}\n```', false, { canRepair: true });
+  assert.match(page.root.querySelector('.sa-component-unavailable').textContent, /60.*50.*不能按原题数据模拟/);
+  assert.equal(page.root.querySelector('.simulation'), null);
+  assert.equal(page.root.querySelector('.sa-repair'), null);
+  assert.equal(page.messages.filter(message => message.name === 'componentError').length, 0);
+});

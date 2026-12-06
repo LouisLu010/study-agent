@@ -247,6 +247,52 @@ struct RendererIdentityTests {
         #expect(RenderCache.heights[nextID] == 700)
     }
 
+    @Test func graphSliderReportsCurrentDegenerateStateThroughWebView() async throws {
+        let markdown = #"""
+        ```graph
+        {"title":"四点共圆","xRange":[-3,3],"yRange":[-1,9],"params":[{"name":"m","min":-2,"max":2,"step":0.1,"value":-1}],"functions":[{"expr":"x^2"},{"expr":"m*x+2"}],"equations":[{"expr":"x^2+(y-3)^2=5"}],"points":[{"x":-1,"y":1,"label":"A"},{"x":2,"y":4,"label":"B"},{"x":"(m+sqrt(m^2+8))/2","y":"((m+sqrt(m^2+8))/2)^2","label":"P"},{"x":"(m-sqrt(m^2+8))/2","y":"((m-sqrt(m^2+8))/2)^2","label":"Q"}],"readouts":[{"label":"横坐标和","value":"m+1"}]}
+        ```
+        """#
+        let page = try RendererTestPage(messageID: UUID(), content: markdown)
+        defer { page.close() }
+        try await page.waitForControl(".graph-ask")
+        try await page.setGraphParameter("1")
+        try await page.waitForText("只有 2 个不同点")
+        try await page.click(".graph-ask")
+        try await page.waitForAskCount(1)
+        let asked = try #require(page.asks.last)
+        #expect(asked.contains("当前参数：m=1"))
+        #expect(asked.contains("横坐标和：2"))
+        #expect(asked.contains("只有 2 个不同点"))
+    }
+
+    @Test func unsupportedSimulationDoesNotRequestAutomaticRepair() async throws {
+        let markdown = """
+        ```simulation
+        {"kind":"projectile","params":{"v0":60,"angle":45,"h":0,"g":10}}
+        ```
+        """
+        let page = try RendererTestPage(messageID: UUID(), content: markdown)
+        defer { page.close() }
+        try await page.waitForText("不能按原题数据模拟")
+        #expect(try await page.hasControl(".sa-component-unavailable"))
+        #expect(try await page.hasControl(".sa-repair") == false)
+        #expect(try await page.hasControl("canvas") == false)
+        #expect(page.componentErrors.isEmpty)
+    }
+
+    @Test func reviewQuizDisablesRedoButAllowsAskingAboutWrongAnswer() async throws {
+        let page = try RendererTestPage(messageID: UUID(), content: quiz(question: "1+1?", answer: 2), canRedoQuiz: false)
+        defer { page.close() }
+        try await page.waitForQuestion("1+1?")
+        try await page.submit("1")
+        try await page.waitForResultCount(1)
+        #expect(try await page.hasControl(".quiz-footer button") == false)
+        try await page.click(".quiz-ask")
+        try await page.waitForAskCount(1)
+        #expect(page.asks.last?.contains("我答的是 1") == true)
+    }
+
     private func quiz(question: String, answer: Int) -> String {
         """
         ```quiz
@@ -273,8 +319,12 @@ private final class RendererTestPage {
     private var messageIDs: Set<UUID> = []
     private(set) var componentStates: [(key: String, state: Any?)] = []
     private(set) var quizResults: [[String: Any]] = []
+    private(set) var asks: [String] = []
+    private(set) var componentErrors: [ComponentErrorReport] = []
+    private let canRedoQuiz: Bool
 
-    init(messageID: UUID, content: String, isStreaming: Bool = false) throws {
+    init(messageID: UUID, content: String, isStreaming: Bool = false, canRedoQuiz: Bool = true) throws {
+        self.canRedoQuiz = canRedoQuiz
         guard Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Renderer") != nil else {
             throw RendererTestError.missingRendererAssets
         }
@@ -382,6 +432,32 @@ private final class RendererTestPage {
         try await waitUntil("没有收到 \(count) 次 quizResult") { quizResults.count >= count }
     }
 
+    func waitForAskCount(_ count: Int) async throws {
+        try await waitUntil("没有收到 \(count) 次 ask") { asks.count >= count }
+    }
+
+    func waitForControl(_ selector: String) async throws {
+        try await waitForJavaScript("document.querySelector(\(try json(selector)))")
+    }
+
+    func hasControl(_ selector: String) async throws -> Bool {
+        try await evaluate("JSON.stringify(Boolean(document.querySelector(\(try json(selector)))))") == "true"
+    }
+
+    func click(_ selector: String) async throws {
+        _ = try await evaluate("document.querySelector(\(try json(selector))).click(); JSON.stringify(true)")
+    }
+
+    func setGraphParameter(_ value: String) async throws {
+        _ = try await evaluate("""
+            const slider = document.querySelector('.graph-param input');
+            slider.value = \(try json(value));
+            slider.dispatchEvent(new Event('input', { bubbles:true }));
+            slider.dispatchEvent(new Event('change', { bubbles:true }));
+            JSON.stringify(true);
+            """)
+    }
+
     func setPageToken(_ token: String) async throws {
         let value = try json(token)
         _ = try await evaluate("window.__identityTestPageToken = \(value); JSON.stringify(true)")
@@ -417,7 +493,11 @@ private final class RendererTestPage {
             isStreaming: isStreaming,
             height: .constant(60),
             onComponentState: { [weak self] key, state in self?.componentStates.append((key, state)) },
-            onQuizResult: { [weak self] result in self?.quizResults.append(result) }
+            onAsk: { [weak self] text in self?.asks.append(text) },
+            onQuizResult: { [weak self] result in self?.quizResults.append(result) },
+            canRedoQuiz: canRedoQuiz,
+            repairState: ComponentRepairState(canRepair: true),
+            onComponentError: { [weak self] report in self?.componentErrors.append(report) }
         )
     }
 

@@ -46,6 +46,8 @@ struct ComposerView: View {
     @State private var pdfSource: PDFSource?
     @State private var pdfError = false
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var previewImage: PendingImage?
+    @State private var replacingImageID: UUID?
     /// 按钮的点按区域，跟随字号变大。
     @ScaledMetric(relativeTo: .title2) private var buttonSize: CGFloat = 34
 
@@ -108,13 +110,24 @@ struct ComposerView: View {
             photoItems = []
             Task { await addPhotos(items) }
         }
-        .fullScreenCover(isPresented: $showCamera) {
+        .fullScreenCover(isPresented: $showCamera, onDismiss: { replacingImageID = nil }) {
             CameraPicker { image in
                 if let data = ImageCompressor.jpegData(from: image), let pending = PendingImage(jpeg: data) {
-                    images.append(pending)
+                    if let id = replacingImageID, let index = images.firstIndex(where: { $0.id == id }) {
+                        images[index] = pending
+                    } else if images.count < ImageCompressor.maxImagesPerMessage {
+                        images.append(pending)
+                    }
                 }
             }
             .ignoresSafeArea()
+        }
+        .sheet(item: $previewImage, onDismiss: {
+            if replacingImageID != nil { showCamera = true }
+        }) { image in
+            PendingImageReviewSheet(image: image, canRetake: CameraPicker.isAvailable) {
+                replacingImageID = image.id
+            }
         }
         .sheet(isPresented: $showHandwriting) {
             HandwritingSheet { data in
@@ -237,11 +250,15 @@ struct ComposerView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Theme.Spacing.s) {
                 ForEach(images) { image in
-                    Image(uiImage: image.thumbnail)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    Button { previewImage = image } label: {
+                        Image(uiImage: image.thumbnail)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看并核对题目图片")
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 images.removeAll { $0.id == image.id }
@@ -266,6 +283,56 @@ struct ComposerView: View {
             let jpeg = await Task.detached { ImageCompressor.jpegData(from: raw) }.value
             if let jpeg, let pending = PendingImage(jpeg: jpeg), images.count < ImageCompressor.maxImagesPerMessage {
                 images.append(pending)
+            }
+        }
+    }
+}
+
+/// 查看实际即将发给模型的图片，放大检查负号、指数与图形标记。重拍取消时保留原附件。
+private struct PendingImageReviewSheet: View {
+    let image: PendingImage
+    let canRetake: Bool
+    let onRetake: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom = 1.0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Text("放大核对题干、负号、指数和图中标记。若看不清，请重拍或重新选择清晰图片。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                GeometryReader { geometry in
+                    ScrollView([.horizontal, .vertical]) {
+                        if let fullImage = UIImage(data: image.data) {
+                            Image(uiImage: fullImage)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: geometry.size.width * CGFloat(zoom), height: geometry.size.height * CGFloat(zoom))
+                        }
+                    }
+                }
+                HStack {
+                    Image(systemName: "minus.magnifyingglass")
+                    Slider(value: $zoom, in: 1...4)
+                        .accessibilityLabel("图片放大倍率")
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .padding(.horizontal)
+                .padding(.bottom)
+            }
+            .navigationTitle("核对图片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if canRetake {
+                        Button("重拍", systemImage: "camera") { onRetake(); dismiss() }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
             }
         }
     }

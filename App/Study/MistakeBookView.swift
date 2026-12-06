@@ -16,7 +16,8 @@ struct RenderedContentView: View {
     var grouped = false
     var onComponentState: (String, Any?) -> Void = { _, _ in }
     var onQuizResult: ([String: Any]) -> Void = { _ in }
-    var onAsk: (String) -> Void = { _ in }
+    var onAsk: ((String) -> Void)?
+    var canRedoQuiz = true
 
     @State private var height: CGFloat
 
@@ -27,7 +28,8 @@ struct RenderedContentView: View {
         grouped: Bool = false,
         onComponentState: @escaping (String, Any?) -> Void = { _, _ in },
         onQuizResult: @escaping ([String: Any]) -> Void = { _ in },
-        onAsk: @escaping (String) -> Void = { _ in }
+        onAsk: ((String) -> Void)? = nil,
+        canRedoQuiz: Bool = true
     ) {
         self.id = id
         self.content = content
@@ -36,6 +38,7 @@ struct RenderedContentView: View {
         self.onComponentState = onComponentState
         self.onQuizResult = onQuizResult
         self.onAsk = onAsk
+        self.canRedoQuiz = canRedoQuiz
         _height = State(initialValue: RenderCache.heights[id] ?? 60)
     }
 
@@ -49,6 +52,7 @@ struct RenderedContentView: View {
             onComponentState: onComponentState,
             onAsk: onAsk,
             onQuizResult: onQuizResult,
+            canRedoQuiz: canRedoQuiz,
             groupedSurface: grouped
         )
         // 换题或编辑固定内容时重建 WebView，上一份内容的测验答案不能带到新内容里。
@@ -201,6 +205,7 @@ private struct MistakeRow: View {
 
 enum MistakeFormatting {
     static func status(_ mistake: Mistake) -> String {
+        if mistake.hasQuizAnswerConflict { return "标准答案待核对 · 已暂停复习" }
         if mistake.isMastered { return "已掌握" }
         if ReviewSchedule.isDue(mistake) { return "今天复习" }
         return "第 \(mistake.box + 1) 档 · \(mistake.dueAt.formatted(.dateTime.month().day())) 复习"

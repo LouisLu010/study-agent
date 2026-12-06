@@ -227,6 +227,41 @@ test('数字格式', () => {
   assert.equal(formatNumber(NaN), '—');
 });
 
+test('四点共圆：滑块到 m=1 时识别 A/Q 与 B/P 重合，并把当前状态写进追问', () => {
+  const core = require('../Renderer/core.js');
+  const result = core.parseGraphSpec(JSON.stringify({
+    title: '四点共圆',
+    params: [{ name: 'm', min: -2, max: 2, step: 0.1, value: -1 }],
+    functions: [{ expr: 'x^2' }, { expr: 'm*x+2' }],
+    equations: [{ expr: 'x^2+(y-3)^2=5' }],
+    points: [
+      { x: -1, y: 1, label: 'A' }, { x: 2, y: 4, label: 'B' },
+      { x: '(m+sqrt(m^2+8))/2', y: '((m+sqrt(m^2+8))/2)^2', label: 'P' },
+      { x: '(m-sqrt(m^2+8))/2', y: '((m-sqrt(m^2+8))/2)^2', label: 'Q' },
+    ],
+    readouts: [{ label: '横坐标和', value: 'm+1' }],
+  }));
+  assert.equal(result.ok, true, result.error);
+  const spec = result.value;
+  const normal = core.graphState(spec, { m: -1 });
+  assert.equal(normal.distinctPointCount, 4);
+  assert.equal(normal.readouts[0].values[0], 0);
+  assert.equal(core.graphState(spec, { m: 0 }).distinctPointCount, 4);
+  const degenerate = core.graphState(spec, { m: 1 });
+  assert.equal(degenerate.distinctPointCount, 2);
+  assert.deepEqual(degenerate.overlaps, [['A', 'Q'], ['B', 'P']]);
+  assert.match(core.graphStatePrompt(spec, { m: 1 }), /当前参数：m=1[\s\S]*横坐标和：2[\s\S]*只有 2 个不同点/);
+});
+
+test('离散采样之间的切触点可检测，不把近而不交或整条重合标成孤立交点', () => {
+  const { graphKeyPoints } = require('../Renderer/core.js');
+  const tangent = graphKeyPoints([x => (x - 0.12345) ** 2, () => 0], -1, 1).find(p => p.kind === 'intersection');
+  assert.ok(tangent && tangent.touching);
+  close(tangent.x, 0.12345);
+  assert.ok(!graphKeyPoints([x => (x - 0.12345) ** 2 + 1e-8, () => 0], -1, 1).some(p => p.kind === 'intersection'));
+  assert.ok(!graphKeyPoints([x => x, x => x], -1, 1).some(p => p.kind === 'intersection'));
+});
+
 test('方程曲线：双曲线和椭圆写成方程（第十版 Beta 3）', () => {
   const result = parseGraphSpec(JSON.stringify({
     xRange: [-6, 6],
