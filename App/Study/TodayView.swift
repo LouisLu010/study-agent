@@ -151,7 +151,8 @@ struct TodayView: View {
 
     private var reviewCard: some View {
         let due = dueCount
-        let next = activeMistakes.map(\.dueAt).min()
+        let next = activeMistakes.filter { !$0.hasQuizAnswerConflict }.map(\.dueAt).min()
+        let conflicts = activeMistakes.filter(\.hasQuizAnswerConflict).count
         return VStack(alignment: .leading, spacing: Theme.Spacing.m) {
             cardTitle("复习", systemImage: "arrow.counterclockwise.circle")
             if due > 0 {
@@ -175,6 +176,14 @@ struct TodayView: View {
                 Text(next.map { "今天没有要复习的题，下一次在 \($0.formatted(.dateTime.month().day()))。" } ?? "今天没有要复习的题。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+            }
+            if conflicts > 0 {
+                Button {
+                    navigation.selection = .mistakes
+                } label: {
+                    Label("\(conflicts) 道题的标准答案待核对", systemImage: "exclamationmark.triangle")
+                }
+                .buttonStyle(.bordered)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

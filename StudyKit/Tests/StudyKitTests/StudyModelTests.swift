@@ -58,6 +58,24 @@ import Testing
         #expect(mistake.quizMarkdown.hasPrefix("```quiz\n{\"questions\":[{"))
     }
 
+    @Test func conflictingAnswerPausesReviewAndManualCorrectionClearsOldGrading() {
+        let mistake = Mistake(kind: .quiz)
+        mistake.questionJSON = #"{"type":"number","question":"18g 水是多少 mol？","answer":2,"tolerance":0.5,"explanation":"旧解析"}"#
+        mistake.quizAnswerConflictJSON = #"{"type":"number","question":"18g 水是多少 mol？","answer":1}"#
+        mistake.wrongAnswerJSON = #"{"input":"1"}"#
+        mistake.dueAt = .distantPast
+        #expect(!Mistake.quizAnswersAgree(mistake.questionJSON, mistake.quizAnswerConflictJSON))
+        #expect(mistake.hasQuizAnswerConflict)
+        #expect(!ReviewSchedule.isDue(mistake))
+        #expect(!mistake.correctQuizAnswer("abc"))
+        #expect(mistake.correctQuizAnswer("1"))
+        #expect(Mistake.quizAnswerText(mistake.questionJSON) == "1")
+        #expect(JSONValue.parse(mistake.questionJSON)?["tolerance"] == nil)
+        #expect(mistake.wrongAnswerJSON.isEmpty)
+        #expect(!mistake.hasQuizAnswerConflict)
+        #expect(mistake.box == 0)
+    }
+
     @Test func normalizesSubjects() {
         #expect(Subject.normalize("高中物理") == .physics)
         #expect(Subject.normalize("Chemistry") == .chemistry)

@@ -58,6 +58,21 @@ test('数值填空判分', () => {
   assert.equal(core.isNumberCorrect(0, { answer: 0, tolerance: null }), true);
 });
 
+test('科学计数法和极小量：模型答案、学生输入和显示一致', () => {
+  const q = quiz({ questions: [{ type: 'number', question: '电荷量？', answer: '1e-12' }] }).value.questions[0];
+  assert.equal(q.answer, 1e-12);
+  assert.equal(core.evaluateNumberInput('1e-3'), 0.001);
+  assert.equal(core.evaluateNumberInput('2E3'), 2000);
+  assert.equal(core.evaluateNumberInput('１ｅ－１２'), 1e-12);
+  assert.equal(core.evaluateNumberInput('2e'), 2 * Math.E);
+  assert.equal(core.evaluateNumberInput('max(1,2)'), 2);
+  assert.ok(Number.isNaN(core.evaluateNumberInput('1，5')));
+  assert.equal(core.isNumberCorrect(0, q), false);
+  assert.equal(core.isNumberCorrect(1.005e-12, q), true);
+  assert.equal(core.formatAnswerNumber(q.answer), '1e-12');
+  assert.equal(core.isNumberCorrect(core.evaluateNumberInput('cos(pi/2)'), { answer: 0, tolerance: null }), true);
+});
+
 test('解析分步讲解', () => {
   const result = core.parseStepsSpec(JSON.stringify({
     title: '解方程',

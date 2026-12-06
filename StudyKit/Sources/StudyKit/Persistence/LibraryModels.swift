@@ -20,6 +20,9 @@ public final class ResearchNote {
     public var sourcesJSON: String = ""
     public var modelName: String = ""
     public var sourceConversationID: UUID?
+    /// 旧版资料是否已拆为知识卡；迁移时在确认卡片保存完整后删除该原资料。
+    /// 新拆卡只保存知识卡，不再建立原资料容器。
+    public var isCardBased: Bool = false
 
     public init(title: String, content: String) {
         self.title = title
@@ -39,6 +42,86 @@ public final class ResearchNote {
         set {
             sourcesJSON = newValue.isEmpty ? "" : String(decoding: (try? JSONEncoder().encode(newValue)) ?? Data(), as: UTF8.self)
         }
+    }
+}
+
+/// 知识卡（第十版，见 GLOSSARY）：资料里的一个单位，只讲一个概念、结论或方法。
+@Model
+public final class ConceptCard {
+    public var id: UUID = UUID()
+    public var createdAt: Date = Date()
+    public var updatedAt: Date = Date()
+    public var title: String = ""
+    /// 核心内容，Markdown，可以有公式、化学式和出处角标，不放组件。
+    public var content: String = ""
+    /// 一个小例子，可以没有。
+    public var example: String = ""
+    public var subjectRaw: String = ""
+    public var topic: String = ""
+    /// 出处（`[WebSource]` 的 JSON），编号和正文里的角标一致。
+    public var sourcesJSON: String = ""
+    /// 卡片分组 ID；从原资料拆卡时沿用 `ResearchNote.id`，原资料可已删除。
+    public var noteID: UUID?
+    public var sourceConversationID: UUID?
+    public var modelName: String = ""
+    /// 用户在关系图里拖过时记下的位置（排布坐标）。没拖过时为 nil，由排布算法决定。
+    public var mapX: Double?
+    public var mapY: Double?
+
+    public init(title: String, content: String) {
+        self.title = title
+        self.content = content
+    }
+
+    public var subject: Subject? {
+        get { Subject(rawValue: subjectRaw) }
+        set { subjectRaw = newValue?.rawValue ?? "" }
+    }
+
+    public var sources: [WebSource] {
+        get {
+            guard !sourcesJSON.isEmpty else { return [] }
+            return (try? JSONDecoder().decode([WebSource].self, from: Data(sourcesJSON.utf8))) ?? []
+        }
+        set {
+            sourcesJSON = newValue.isEmpty ? "" : String(decoding: (try? JSONEncoder().encode(newValue)) ?? Data(), as: UTF8.self)
+        }
+    }
+
+    public var pinnedPosition: MapPoint? {
+        get { mapX.flatMap { x in mapY.map { MapPoint(x: x, y: $0) } } }
+        set { mapX = newValue?.x; mapY = newValue?.y }
+    }
+}
+
+/// 关联（第十版，见 GLOSSARY 和 docs/adr/0015）：两张知识卡之间的一条连线。
+/// 两头用 ID 指向知识卡，不用 SwiftData 的关系。用户删掉的模型关联不真正删除，只标 `dismissed`，
+/// 以后模型再提出同一条就忽略。
+@Model
+public final class ConceptLink {
+    public var id: UUID = UUID()
+    public var createdAt: Date = Date()
+    public var fromID: UUID?
+    public var toID: UUID?
+    /// `LinkKind` 的原始值。
+    public var kindRaw: String = LinkKind.prerequisite.rawValue
+    public var reason: String = ""
+    /// 用户自己加的为 true，模型提出的为 false。
+    public var isManual: Bool = false
+    /// 用户删掉了这条模型提出的关联。
+    public var dismissed: Bool = false
+
+    public init(from: UUID, to: UUID, kind: LinkKind, reason: String = "", isManual: Bool = false) {
+        fromID = from
+        toID = to
+        kindRaw = kind.rawValue
+        self.reason = reason
+        self.isManual = isManual
+    }
+
+    public var kind: LinkKind {
+        get { LinkKind(rawValue: kindRaw) ?? .prerequisite }
+        set { kindRaw = newValue.rawValue }
     }
 }
 
@@ -130,6 +213,10 @@ public final class ExamQuestion {
     public var lastAnchor: String = ""
     /// 整理时模型给的组名（按知识点或年份），印在 PDF 里。不分组时为空。
     public var groupName: String = ""
+    /// 复核版本和题干、答案的摘要；正文变化后自动失效，旧题默认为待复核。
+    public var reviewFingerprint: String = ""
+    public var reviewRejected: Bool = false
+    public var reviewNote: String = ""
 
     public var compilation: Compilation?
 

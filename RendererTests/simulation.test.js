@@ -82,17 +82,31 @@ test('一维碰撞：弹性、完全非弹性和不相撞', () => {
 });
 
 test('解析模拟描述', () => {
-  const ok = parse({ kind: 'projectile', title: '平抛', params: { v0: 100, angle: '30', foo: 1 } });
+  const ok = parse({ kind: 'projectile', title: '平抛', params: { v0: 50, angle: '30', foo: 1 } });
   assert.equal(ok.ok, true, ok.error);
   assert.equal(ok.value.defaults.v0, 50);
   assert.equal(ok.value.defaults.angle, 30);
   assert.equal(ok.value.defaults.g, 9.8);
-  assert.equal(ok.value.warnings.length, 2);
+  assert.equal(ok.value.warnings.length, 1);
+  const outOfRange = parse({ kind: 'projectile', params: { v0: 60, angle: 45, g: 10 } });
+  assert.equal(outOfRange.ok, false);
+  assert.equal(outOfRange.unavailable, true);
+  assert.match(outOfRange.error, /60.*50.*不能按原题数据模拟/);
   // 参数也可以直接写在外层
   assert.equal(parse({ kind: 'spring', k: 50 }).value.defaults.k, 50);
   assert.equal(parse({ kind: 'rocket' }).ok, false);
   assert.equal(parse({ kind: 'projectile', params: { v0: 'abc' } }).ok, false);
   assert.equal(core.toPlainText('```simulation\n{"kind":"spring","params":{"k":50}}\n```').startsWith('[模拟：弹簧振子（劲度系数 50 N/m'), true);
+});
+
+test('模拟追问携带当前参数、单位和实际结果', () => {
+  const spec = parse({ kind: 'projectile', params: { v0: 20, angle: 45, g: 10 } }).value;
+  const values = { ...spec.defaults, v0: 40 };
+  const model = core.buildSimulation(spec.kind, values);
+  const text = core.simulationStatePrompt(spec, values, model, 1);
+  assert.match(text, /v0[^\n]*=40 m\/s/);
+  assert.match(text, /时刻：t = 1 s/);
+  assert.match(text, /水平射程：160 m/);
 });
 
 // ---------- 电磁 ----------

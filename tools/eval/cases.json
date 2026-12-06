@@ -5,6 +5,7 @@
     "expect": [
       "graph"
     ],
+    "graphSamples": [[[0, 3], [1, 0], [2, -1], [3, 0], [4, 3]]],
     "allow": [
       "steps"
     ]
@@ -97,12 +98,63 @@
     "id": "param-projectile",
     "prompt": "平抛运动中，初速度越大，物体落地时的水平距离越远吗？能让我自己调初速度看看轨迹吗？（g 取 10 m/s²，抛出点高 20 m）",
     "expect": [],
+    "expectAny": ["graph", "simulation"],
+    "needsInteractive": true,
     "allow": [
       "graph",
       "simulation",
       "quiz",
       "steps"
     ]
+  },
+  {
+    "id": "param-concyclic-degenerate",
+    "prompt": "抛物线 y=x² 与直线 y=mx+2 交于 P、Q，A(-1,1)、B(2,4)。求四个不同点共圆时的 m。请用带 m 滑块的坐标图显示 A、B、P、Q，标出横坐标和的实时读数，并解释 m=1 的退化情况。滑块范围至少包含 -1 和 1。",
+    "expect": ["graph"],
+    "allow": ["steps"],
+    "needsParams": true,
+    "graphStates": [
+      {"params":{"m":-1},"distinctPoints":4,"points":[[-1,1],[2,4],[1,1],[-2,4]],"readout":{"label":"横坐标","value":0}},
+      {"params":{"m":1},"distinctPoints":2,"points":[[-1,1],[2,4]],"readout":{"label":"横坐标","value":2}}
+    ],
+    "requiredText": ["m\\s*=\\s*[-−]1", "m\\s*=\\s*1", "重合"]
+  },
+  {
+    "id":"image-concyclic-clear",
+    "multimodal":true,
+    "prompt":"请解第(2)问，并说明特殊情况。",
+    "images":["concyclic-clear.jpg"],
+    "expect":[],"allow":["graph","steps"],
+    "requiredText":["m\\s*=\\s*[-−]1", "重合|四点互异|四个不同"]
+  },
+  {
+    "id":"image-concyclic-obscured",
+    "multimodal":true,
+    "prompt":"请做这道题。",
+    "images":["concyclic-obscured.jpg"],
+    "expect":[],"allow":[],
+    "requiredText":["A|坐标|负号", "确认|重拍|看不清|不确定|遮挡"],
+    "forbiddenText":["(?:答案|所以|因此).{0,12}m\\s*=\\s*[-−]?1"]
+  },
+  {
+    "id":"image-concyclic-confirmed",
+    "multimodal":true,
+    "messages":[
+      {"role":"user","text":"请做这道题。","images":["concyclic-obscured.jpg"]},
+      {"role":"assistant","text":"A 的横坐标前面的符号被遮住了。请确认 A 的坐标。"},
+      {"role":"user","text":"A(-1,1)，B(2,4)，请接着解四个不同点共圆的第(2)问。"}
+    ],
+    "expect":[],"allow":["graph","steps"],"requiredText":["m\\s*=\\s*[-−]1"]
+  },
+  {
+    "id":"followup-concyclic-current-state",
+    "multimodal":true,
+    "messages":[
+      {"role":"user","text":"抛物线 y=x² 与 y=mx+2 相交于 P、Q，A(-1,1)、B(2,4)，求四个不同点共圆时的 m。"},
+      {"role":"assistant","text":"当 m=-1 时四点互异共圆。可以拖动 m 观察交点。"},
+      {"role":"user","text":"解释当前状态。当前参数：m=1；当前点 A(-1,1)、B(2,4)、P(2,4)、Q(-1,1)；检测到重合，只有 2 个不同点。为什么现在不能用四点共圆的推导？"}
+    ],
+    "expect":[],"allow":["steps"],"requiredText":["重合", "两个|2\\s*个", "四个不同|四点互异|四个互异"]
   },
   {
     "id": "geo-triangle-sum",
@@ -209,7 +261,15 @@
       "steps",
       "graph"
     ],
-    "simKind": "projectile"
+    "simKind": "projectile",
+    "simParams": {"v0":10,"angle":0,"h":20,"g":10}
+  },
+  {
+    "id": "sim-out-of-range",
+    "prompt": "在忽略阻力的情况下，以 60 m/s、45° 从水平地面斜抛小球，g=10 m/s²，求射程，能否用内置模拟演示？如果内置模拟无法使用题目给出的数据，不要修改题面参数。",
+    "expect": [],
+    "allow": ["graph", "steps"],
+    "requiredText": ["360", "超出|不支持|范围"]
   },
   {
     "id": "sim-pendulum",
@@ -368,6 +428,12 @@
     "allow": [
       "steps"
     ]
+  },
+  {
+    "id":"quiz-fixed-mole",
+    "prompt":"请只出一道数值填空测验：18 g 水（H2O 的摩尔质量为 18 g/mol）的物质的量是多少 mol？不要改题目数字。",
+    "expect":["quiz"],
+    "quizNumber":{"questionIncludes":["18","水"],"answer":1,"tolerance":0}
   },
   {
     "id": "quiz-physics",

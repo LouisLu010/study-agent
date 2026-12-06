@@ -179,7 +179,15 @@
         sources.set(hash, content);
         return placeholderHTML(type, key, hash, env.streaming ? null : lines);
       }
-      return env.streaming ? pendingHTML(type) : errorHTML(type, content, result.error, key, lines);
+      if (env.streaming) return pendingHTML(type);
+      // 参数超出固定模拟的能力不是格式错误：保留题面数据，不触发自动替换/重新生成。
+      if (result.unavailable) {
+        return '<div class="sa-component-error sa-component-unavailable" data-type="' + escapeHTML(type) + '">' +
+          '<div class="sa-error-title">此' + escapeHTML(core.componentLabel(type)) + '暂不支持原题条件</div>' +
+          '<div class="sa-error-detail">' + escapeHTML(result.error) + '</div>' +
+          '<details><summary>查看原文</summary><pre>' + escapeHTML(content) + '</pre></details></div>\n';
+      }
+      return errorHTML(type, content, result.error, key, lines);
     };
   }
 
@@ -208,8 +216,9 @@
         renderer.post(name, body);
       },
       /** 以用户的名义发一条消息给模型（"问问 AI"）。 */
+      get canAsk() { return renderer.getOptions().canAsk !== false; },
       ask(text) {
-        if (text) renderer.post('ask', String(text));
+        if (text && this.canAsk) renderer.post('ask', String(text));
       },
       renderInline: renderer.renderInline,
       renderMarkdown: renderer.renderMarkdown,
@@ -225,6 +234,13 @@
     element.classList.remove('sa-component-loading');
     try {
       definition.draw(element, spec, makeContext(element));
+      if (spec.warnings && spec.warnings.length) {
+        const warning = document.createElement('div');
+        warning.className = 'sa-component-warning';
+        warning.setAttribute('role', 'status');
+        warning.textContent = '请注意：' + spec.warnings.join('；');
+        element.prepend(warning);
+      }
       const header = kindHeader(element.dataset.type);
       const options = renderer.getOptions();
       if (FULLSCREEN_TYPES.includes(element.dataset.type) && options.canFullscreen && !options.fullscreen) {

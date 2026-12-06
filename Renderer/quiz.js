@@ -101,7 +101,7 @@
         right = q.answer.map((k) => LETTERS[k]).join('、');
       } else {
         mine = answer.input + (q.unit ? ' ' + q.unit : '');
-        right = core.formatNumber(q.answer, 4) + (q.unit ? ' ' + q.unit : '');
+        right = core.formatAnswerNumber(q.answer) + (q.unit ? ' ' + q.unit : '');
       }
       const head = '关于测验第 ' + (index + 1) + ' 题「' + q.question + '」：';
       ctx.ask(correct
@@ -179,9 +179,12 @@
         const row = el('div', 'quiz-input-row');
         const input = el('input', 'quiz-input');
         input.type = 'text';
-        input.inputMode = 'decimal';
+        // iPhone 的纯数字小数键盘不能直接输入 e、分数、根号表达式。
+        input.inputMode = 'text';
+        input.autocapitalize = 'off';
+        input.spellcheck = false;
         input.autocomplete = 'off';
-        input.placeholder = '输入数值，可以写分数如 1/3';
+        input.placeholder = '例如 1/3、1e-3';
         input.value = answer ? answer.input : '';
         row.appendChild(input);
         if (q.unit) row.appendChild(el('span', 'quiz-unit', escapeHTML(q.unit)));
@@ -219,16 +222,18 @@
         if (!correct) {
           verdict += q.type === 'choice'
             ? '，正确答案是 ' + q.answer.map((k) => LETTERS[k]).join('、')
-            : '，正确答案是 ' + core.formatNumber(q.answer, 4) + (q.unit ? ' ' + q.unit : '');
+            : '，正确答案是 ' + core.formatAnswerNumber(q.answer) + (q.unit ? ' ' + q.unit : '');
         }
         result.appendChild(el('div', 'quiz-verdict', escapeHTML(verdict)));
         if (!correct && window.StudyRenderer.getOptions().recordsMistakes) {
           result.appendChild(el('span', 'quiz-mistake-note', '已加入错题本'));
         }
         if (q.explanation) result.appendChild(el('div', 'quiz-explanation', ctx.renderMarkdown(q.explanation)));
-        const ask = el('button', 'quiz-ask', correct ? '问问 AI：再讲讲这道题' : '问问 AI：我哪里错了');
-        ask.addEventListener('click', () => askAbout(index));
-        result.appendChild(ask);
+        if (ctx.canAsk) {
+          const ask = el('button', 'quiz-ask', correct ? '问问 AI：再讲讲这道题' : '问问 AI：我哪里错了');
+          ask.addEventListener('click', () => askAbout(index));
+          result.appendChild(ask);
+        }
         card.appendChild(result);
       }
       return card;
@@ -274,7 +279,8 @@
         summary.appendChild(el('span', '', '答对 ' + score + ' / ' + total + ' 题'));
         footer.appendChild(summary);
       }
-      if (finished && wrong.length && total > 1) {
+      const canRedo = window.StudyRenderer.getOptions().canRedoQuiz !== false;
+      if (canRedo && finished && wrong.length && total > 1) {
         // 只清空答错的题，答对的保留。
         const redoWrong = el('button', 'sa-button is-primary', '重做答错的题');
         redoWrong.addEventListener('click', () => {
@@ -285,7 +291,7 @@
         });
         footer.appendChild(redoWrong);
       }
-      if (Object.keys(answers).length) {
+      if (canRedo && Object.keys(answers).length) {
         const reset = el('button', 'sa-button', '重做');
         reset.addEventListener('click', () => {
           answers = {};

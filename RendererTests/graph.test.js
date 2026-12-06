@@ -1,7 +1,7 @@
 // 用 `node --test RendererTests/*.test.js` 运行。
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { compileExpression, parseGraphSpec } = require('../Renderer/core.js');
+const { compileExpression, parseGraphSpec, toPlainText } = require('../Renderer/core.js');
 
 function close(actual, expected) {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`);
@@ -156,6 +156,16 @@ test('参数的初始值超出范围时取边界', () => {
   assert.equal(result.value.params[0].value, 2);
 });
 
+test('函数图继续支持名为 y 的参数', () => {
+  const result = parseGraphSpec(JSON.stringify({
+    params: [{ name: 'y', min: 0, max: 5, value: 2 }],
+    functions: [{ expr: 'y*x' }],
+  }));
+  assert.equal(result.ok, true, result.error);
+  close(result.value.functions[0].fn(3), 6);
+  close(result.value.functions[0].at(3, { y: 4 }), 12);
+});
+
 test('不合法的参数报错', () => {
   const bad = [
     '{"params":[{"name":"x","min":0,"max":1}],"functions":[{"expr":"x"}]}',
@@ -215,4 +225,99 @@ test('数字格式', () => {
   assert.equal(formatNumber(3, 2), '3');
   assert.equal(formatNumber(-0.0001, 2), '0');
   assert.equal(formatNumber(NaN), '—');
+});
+
+test('四点共圆：滑块到 m=1 时识别 A/Q 与 B/P 重合，并把当前状态写进追问', () => {
+  const core = require('../Renderer/core.js');
+  const result = core.parseGraphSpec(JSON.stringify({
+    title: '四点共圆',
+    params: [{ name: 'm', min: -2, max: 2, step: 0.1, value: -1 }],
+    functions: [{ expr: 'x^2' }, { expr: 'm*x+2' }],
+    equations: [{ expr: 'x^2+(y-3)^2=5' }],
+    points: [
+      { x: -1, y: 1, label: 'A' }, { x: 2, y: 4, label: 'B' },
+      { x: '(m+sqrt(m^2+8))/2', y: '((m+sqrt(m^2+8))/2)^2', label: 'P' },
+      { x: '(m-sqrt(m^2+8))/2', y: '((m-sqrt(m^2+8))/2)^2', label: 'Q' },
+    ],
+    readouts: [{ label: '横坐标和', value: 'm+1' }],
+  }));
+  assert.equal(result.ok, true, result.error);
+  const spec = result.value;
+  const normal = core.graphState(spec, { m: -1 });
+  assert.equal(normal.distinctPointCount, 4);
+  assert.equal(normal.readouts[0].values[0], 0);
+  assert.equal(core.graphState(spec, { m: 0 }).distinctPointCount, 4);
+  const degenerate = core.graphState(spec, { m: 1 });
+  assert.equal(degenerate.distinctPointCount, 2);
+  assert.deepEqual(degenerate.overlaps, [['A', 'Q'], ['B', 'P']]);
+  assert.match(core.graphStatePrompt(spec, { m: 1 }), /当前参数：m=1[\s\S]*横坐标和：2[\s\S]*只有 2 个不同点/);
+});
+
+test('离散采样之间的切触点可检测，不把近而不交或整条重合标成孤立交点', () => {
+  const { graphKeyPoints } = require('../Renderer/core.js');
+  const tangent = graphKeyPoints([x => (x - 0.12345) ** 2, () => 0], -1, 1).find(p => p.kind === 'intersection');
+  assert.ok(tangent && tangent.touching);
+  close(tangent.x, 0.12345);
+  assert.ok(!graphKeyPoints([x => (x - 0.12345) ** 2 + 1e-8, () => 0], -1, 1).some(p => p.kind === 'intersection'));
+  assert.ok(!graphKeyPoints([x => x, x => x], -1, 1).some(p => p.kind === 'intersection'));
+});
+
+test('方程曲线：双曲线和椭圆写成方程（第十版 Beta 3）', () => {
+  const result = parseGraphSpec(JSON.stringify({
+    xRange: [-6, 6],
+    yRange: [-4, 4],
+    params: [{ name: 'a', min: 1, max: 5, value: 4 }],
+    equations: [
+      { expr: 'x^2/a^2 - y^2/9 = 1', label: '双曲线' },
+      { expr: 'x^2/25 + y^2/9 = 1', dashed: true },
+    ],
+  }));
+  assert.equal(result.ok, true, result.error);
+  const [hyperbola, ellipse] = result.value.equations;
+  // 顶点 (4, 0) 在双曲线上；(0, 3) 在椭圆上。
+  assert.ok(Math.abs(hyperbola.at(4, 0, { a: 4 })) < 1e-9);
+  assert.ok(Math.abs(ellipse.at(0, 3, {})) < 1e-9);
+  // 参数变了，曲线跟着变：a = 2 时顶点在 (2, 0)。
+  assert.ok(Math.abs(hyperbola.at(2, 0, { a: 2 })) < 1e-9);
+  assert.equal(hyperbola.label, '双曲线');
+  assert.equal(ellipse.dashed, true);
+});
+
+test('方程曲线：格式不对时报错', () => {
+  const bad = (expr) => parseGraphSpec(JSON.stringify({ equations: [{ expr }] }));
+  assert.equal(bad('x^2 + y^2').ok, false);
+  assert.equal(bad('x = y = 1').ok, false);
+  assert.equal(bad('x^2 + z^2 = 1').ok, false);
+  assert.equal(parseGraphSpec(JSON.stringify({ params: [{ name: 'y', min: 0, max: 1 }], equations: [{ expr: 'x = y' }] })).ok, false);
+  // 只有方程也算有内容。
+  assert.equal(bad('x^2 + y^2 = 4').ok, true);
+});
+
+test('方程曲线允许采样原点之外的合法定义域', () => {
+  for (const [expr, x, y] of [['sqrt(x-4)=y', 8, 2], ['ln(x-4)=y', 5, 0]]) {
+    const result = parseGraphSpec(JSON.stringify({
+      xRange: [4, 10],
+      yRange: [0, 3],
+      equations: [{ expr }],
+    }));
+    assert.equal(result.ok, true, result.error);
+    close(result.value.equations[0].at(x, y, {}), 0);
+    assert.equal(Number.isNaN(result.value.equations[0].at(0, 0, {})), true);
+  }
+});
+
+test('方程曲线仍拒绝未声明变量和语法错误', () => {
+  for (const expr of ['sqrt(z-4)=y', 'sqrt(x-4)+=y']) {
+    const result = parseGraphSpec(JSON.stringify({ equations: [{ expr }] }));
+    assert.equal(result.ok, false, expr);
+  }
+});
+
+test('方程曲线的纯文本导出保留表达式', () => {
+  const render = (spec) => toPlainText('```graph\n' + JSON.stringify(spec) + '\n```');
+  assert.equal(render({ equations: [{ expr: 'x^2+y^2=4' }] }), '[坐标图：x^2+y^2=4]');
+  assert.equal(render({
+    functions: [{ expr: 'x', label: '直线' }],
+    equations: [{ expr: 'x^2+y^2=4', label: '圆' }],
+  }), '[坐标图：直线，圆：x^2+y^2=4]');
 });

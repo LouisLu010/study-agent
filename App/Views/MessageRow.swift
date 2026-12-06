@@ -228,7 +228,7 @@ private struct AssistantMessageView: View {
                     .foregroundStyle(.secondary)
             case .interrupted:
                 VStack(alignment: .leading, spacing: 8) {
-                    Label("回答被系统中断", systemImage: "pause.circle")
+                    Label(message.errorText ?? "回答被系统中断", systemImage: "pause.circle")
                         .font(.callout)
                         .foregroundStyle(.orange)
                     if canRegenerate {
@@ -280,10 +280,10 @@ private struct AssistantMessageView: View {
             }
             fullscreenKey = nil
         }) { request in
-            ComponentFullscreenView(request: request) { state in
+            ComponentFullscreenView(request: request, onState: { state in
                 message.componentStateJSON = ComponentStateStore.updating(message.componentStateJSON, key: request.key, state: state)
                 try? context.save()
-            }
+            }, onAsk: onAsk)
         }
         .confirmationDialog(
             "公式",

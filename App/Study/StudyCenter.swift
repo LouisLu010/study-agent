@@ -27,6 +27,10 @@ final class AppNavigation {
     var onboardingAfterSettings = false
     /// 从快捷菜单"拍题"新建的会话：打开后直接弹出相机，用一次就清掉。
     var cameraConversationID: UUID?
+    /// 刚整理好的资料（第十版）：资料页最上面先列出这次整理出的知识卡。
+    var recentNoteID: UUID?
+    /// 资料页要在关系图里看的那张知识卡（弹窗里点了"在关系图里看"）。
+    var mapFocusCardID: UUID?
 
     func open(conversationID: UUID?, in context: ModelContext) -> Bool {
         guard let id = conversationID else { return false }
@@ -59,20 +63,29 @@ enum StudyCenter {
         let subject = Subject.normalize(question["subject"] as? String ?? "")
         let topic = (question["topic"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let questionJSON = String(decoding: questionData, as: UTF8.self)
+        let key = Mistake.dedupeKey(forQuestionJSON: questionJSON)
+        let descriptor = FetchDescriptor<Mistake>(predicate: #Predicate { $0.dedupeKey == key })
+        let existing = try? context.fetch(descriptor).first
+        if let existing, !Mistake.quizAnswersAgree(existing.questionJSON, questionJSON) {
+            // 不能盲信后一个模型答案，也不能继续按前一个答案判分；交给用户核对。
+            existing.quizAnswerConflictJSON = questionJSON
+            ReviewSchedule.reset(existing)
+            try? context.save()
+            ReviewReminder.reschedule(in: context)
+            return
+        }
+        if existing?.hasQuizAnswerConflict == true { return }
         context.insert(StudyEvent(kind: .quiz, correct: correct, subject: subject?.rawValue ?? "", topic: topic))
-
         guard !correct else {
             try? context.save()
             return
         }
-
-        let questionJSON = String(decoding: questionData, as: UTF8.self)
-        let key = Mistake.dedupeKey(forQuestionJSON: questionJSON)
-        let descriptor = FetchDescriptor<Mistake>(predicate: #Predicate { $0.dedupeKey == key })
-        if let existing = try? context.fetch(descriptor).first {
+        if let existing {
             existing.wrongAnswerJSON = String(decoding: answerData, as: UTF8.self)
             ReviewSchedule.reset(existing)
             try? context.save()
+            ReviewReminder.reschedule(in: context)
             return
         }
 
@@ -205,17 +218,19 @@ enum StudyCenter {
     static func startConversation(
         title: String,
         prompt: String,
+        images: [Data] = [],
         context: ModelContext,
         generation: GenerationCenter,
         navigation: AppNavigation
     ) throws -> Bool {
         guard let model = ModelLookup.defaultModel(in: context) else { throw GenerationError.noModel }
+        guard images.isEmpty || model.supportsImages else { throw GenerationError.modelDoesNotSupportImages }
         let conversation = Conversation(title: title)
         conversation.titleIsAutomatic = false
         context.insert(conversation)
         conversation.model = model
         try context.save()
-        try generation.send(prompt, in: conversation, context: context)
+        try generation.send(prompt, images: images, in: conversation, context: context)
         navigation.selection = .conversation(conversation)
         return true
     }

@@ -12,6 +12,8 @@ struct MistakeDetailView: View {
     @Environment(ToastCenter.self) private var toasts
     @State private var showSolution = false
     @State private var errorMessage: String?
+    @State private var showCorrection = false
+    @State private var correctedAnswer = ""
 
     var body: some View {
         Form {
@@ -19,12 +21,17 @@ struct MistakeDetailView: View {
                 switch mistake.kind {
                 case .quiz:
                     // 显示当时答错的样子：错误选项、正确答案和解析。
-                    RenderedContentView(
-                        id: mistake.id,
-                        content: mistake.quizMarkdown,
-                        componentStateJSON: wrongAnswerState,
-                        onAsk: ask
-                    )
+                    if mistake.hasQuizAnswerConflict {
+                        RenderedContentView(id: mistake.id, content: MistakePrompts.questionOnly(mistake))
+                    } else {
+                        RenderedContentView(
+                            id: mistake.id,
+                            content: mistake.quizMarkdown,
+                            componentStateJSON: wrongAnswerState,
+                            onAsk: ask,
+                            canRedoQuiz: false
+                        )
+                    }
                 case .manual:
                     ManualQuestionView(mistake: mistake)
                 }
@@ -47,6 +54,24 @@ struct MistakeDetailView: View {
                         )
                     } else {
                         Button("显示解答") { showSolution = true }
+                    }
+                }
+            }
+
+            if mistake.kind == .quiz {
+                Section("标准答案") {
+                    if mistake.hasQuizAnswerConflict {
+                        Label("不同回答给出了不一致的答案，已暂停自动复习。请先核对。", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                        LabeledContent("原答案", value: Mistake.quizAnswerText(mistake.questionJSON))
+                        LabeledContent("新回答的答案", value: Mistake.quizAnswerText(mistake.quizAnswerConflictJSON))
+                        Button("问问 AI 核对", systemImage: "sparkles") { ask("请独立解题，核对两个不同的标准答案，不要根据旧答案倒推。") }
+                    } else {
+                        LabeledContent("当前答案", value: Mistake.quizAnswerText(mistake.questionJSON))
+                    }
+                    Button("核对并订正标准答案", systemImage: "pencil") {
+                        correctedAnswer = Mistake.quizAnswerText(mistake.questionJSON)
+                        showCorrection = true
                     }
                 }
             }
@@ -92,6 +117,20 @@ struct MistakeDetailView: View {
         .navigationTitle(mistake.topic.isEmpty ? "错题" : mistake.topic)
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { try? context.save() }
+        .alert("订正标准答案", isPresented: $showCorrection) {
+            TextField("选项字母、数字或分数", text: $correctedAnswer)
+            Button("取消", role: .cancel) {}
+            Button("确认订正") {
+                guard mistake.correctQuizAnswer(correctedAnswer) else {
+                    errorMessage = "答案格式不正确。选择题请输入选项字母，数值题请输入数字、分数或科学计数法。"
+                    return
+                }
+                try? context.save()
+                ReviewReminder.reschedule(in: context)
+            }
+        } message: {
+            Text("请先确认正确答案。订正后清除旧解析和作答，重新从第一档开始复习。")
+        }
         .alert("提示", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("好", role: .cancel) {}
         } message: {
@@ -109,6 +148,7 @@ struct MistakeDetailView: View {
             try StudyCenter.startConversation(
                 title: "练习：" + (mistake.topic.isEmpty ? "类似题" : mistake.topic),
                 prompt: MistakePrompts.similar(to: mistake),
+                images: try MistakePrompts.images(for: mistake),
                 context: context,
                 generation: generation,
                 navigation: navigation
@@ -121,7 +161,8 @@ struct MistakeDetailView: View {
         run {
             try StudyCenter.startConversation(
                 title: "提问：" + (mistake.topic.isEmpty ? "错题" : mistake.topic),
-                prompt: text,
+                prompt: MistakePrompts.followUp(text, about: mistake),
+                images: try MistakePrompts.images(for: mistake),
                 context: context,
                 generation: generation,
                 navigation: navigation
@@ -166,21 +207,58 @@ struct ManualQuestionView: View {
     }
 }
 
+@MainActor
 enum MistakePrompts {
+    static func questionOnly(_ mistake: Mistake) -> String {
+        var lines = [mistake.previewText]
+        if let options = JSONValue.parse(mistake.questionJSON)?["options"]?.arrayValue {
+            for (index, option) in options.prefix(8).enumerated() {
+                lines.append("\(Array("ABCDEFGH")[index]). \(option.stringValue ?? "")")
+            }
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    /// 保留原题、选项和题面图的顺序；旧解答不一定正确，要独立核对。
+    static func questionContext(_ mistake: Mistake) -> String {
+        switch mistake.kind {
+        case .quiz:
+            var text = "原测验题（含选项及原标准答案，请独立核对）：\n" + mistake.questionJSON
+            if mistake.hasQuizAnswerConflict { text += "\n另一个存在冲突的答案：\n" + mistake.quizAnswerConflictJSON }
+            return text
+        case .manual:
+            let question = mistake.questionText.isEmpty ? "（原题见附图）" : CompilationCenter.textForModel(mistake.questionText)
+            return "原题：\n" + question + "\n\n原解答（仅供参考）：\n" + CompilationCenter.textForModel(mistake.solution)
+        }
+    }
+
+    static func followUp(_ text: String, about mistake: Mistake) -> String {
+        questionContext(mistake) + "\n\n我的追问：\n" + text
+    }
+
     /// "再来几道类似的"发给模型的消息。
     static func similar(to mistake: Mistake) -> String {
-        let question: String
-        switch mistake.kind {
-        case .quiz: question = mistake.previewText
-        case .manual:
-            question = mistake.questionText.isEmpty
-                ? "（原题是一张图片，参考下面的解答）\n" + mistake.solution
-                : CompilationCenter.textForModel(mistake.questionText)
-        }
         var lines = ["我之前做错了下面这道题，请出 3 道考查同一知识点的类似练习题，用测验组件出，难度相近或稍难一点。"]
         if let subject = mistake.subject { lines.append("科目：\(subject.rawValue)") }
         if !mistake.topic.isEmpty { lines.append("知识点：\(mistake.topic)") }
-        lines.append("原题：\n" + question)
+        lines.append(questionContext(mistake))
         return lines.joined(separator: "\n")
     }
+
+    static func images(for mistake: Mistake) throws -> [Data] {
+        var images = mistake.imageData
+        let byID = Dictionary((mistake.storedImages ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in CompilationCenter.imageIDs(in: mistake.questionText) {
+            guard let data = byID[id]?.data, let jpeg = ImageCompressor.jpegData(from: data) else {
+                throw MistakeImageError.unavailable
+            }
+            images.append(jpeg)
+        }
+        return images
+    }
+}
+
+private enum MistakeImageError: LocalizedError {
+    case unavailable
+    var errorDescription: String? { "原题有一张图片无法读取或转换，请先核对题目图片。" }
 }

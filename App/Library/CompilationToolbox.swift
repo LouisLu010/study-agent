@@ -20,8 +20,7 @@ final class CompilationToolbox {
     let service: any ChatService
     let phase: Phase
     private let log: CompilationCenter.Logger
-    /// DeepSeek 官方地址：找寻用 Search API，网站拒绝下载时用 Fetch API 读正文（同一个 Key）。
-    private let deepSeek: (base: URL, key: String)?
+    private let sourceStore = CompilationSourceStore()
 
     /// submit_papers 交上来的试卷。
     private(set) var submitted: CompilationPlanner.PaperList?
@@ -36,9 +35,6 @@ final class CompilationToolbox {
     private var arrangeIDs: [String: ExamQuestion] = [:]
     private var arrangeOrder: [String] = []
 
-    /// DeepSeek Search API 和 Fetch API 每次成功请求的价格（美元）。
-    static let deepSeekToolPriceUSD = 0.75 / 1000
-
     init(
         compilation: Compilation, context: ModelContext, model: ChatModel, service: any ChatService,
         phase: Phase, log: @escaping CompilationCenter.Logger
@@ -49,13 +45,6 @@ final class CompilationToolbox {
         self.service = service
         self.phase = phase
         self.log = log
-        if let provider = model.provider,
-           let base = CompilationTools.deepSeekToolsBase(kind: provider.kind, baseURL: provider.baseURL),
-           let key = KeychainStore.apiKey(for: provider.id), !key.isEmpty {
-            deepSeek = (base, key)
-        } else {
-            deepSeek = nil
-        }
     }
 
     // MARK: - 用量
@@ -88,7 +77,7 @@ final class CompilationToolbox {
             log(.warning, "模型调用了这一步不能用的工具 \(call.name)")
             return ToolLoop.Outcome(["error": .string("这一步不能用 \(call.name)。可以用：\(allowed.map(\.rawValue).joined(separator: "、"))")])
         }
-        let input = call.input
+        let input = try call.validatedInput()
         let step: Step
         switch name {
         case .searchWeb: step = try await searchWeb(input)
@@ -135,25 +124,12 @@ final class CompilationToolbox {
         log(.search, "搜索：\(query)")
         var results: [CompilationTools.SearchResult] = []
         var problem: String?
-        if let deepSeek {
-            do {
-                let data = try await post(deepSeek, "search", ["query": .string(String(query.prefix(128))), "count": 8], timeout: 30)
-                results = CompilationTools.parseSearchAPI(data)
-                compilation.searches += 1
-                if !results.isEmpty { compilation.costCNY += Self.deepSeekToolPriceUSD * AppSettingsKey.usdToCNYRate }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                problem = ChatErrorDescription.describe(error)
-            }
-        } else {
-            do {
-                results = try await searchWithModel(query)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                problem = ChatErrorDescription.describe(error)
-            }
+        do {
+            results = try await searchWithModel(query)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            problem = ChatErrorDescription.describe(error)
         }
         if let problem {
             log(.warning, "搜索失败：\(problem)")
@@ -166,7 +142,7 @@ final class CompilationToolbox {
         return Step(outcome: ToolLoop.Outcome(["results": .array(results.map(\.json))]))
     }
 
-    /// 不是 DeepSeek 官方地址时：同一个模型另发一次只开服务商自带搜索的请求。
+    /// 补充搜索仍用服务商内置搜索，不调用独立按次收费的 Search API。
     private func searchWithModel(_ query: String) async throws -> [CompilationTools.SearchResult] {
         let request = CompilationTools.searchRequest(model: model.modelID, query: query, dialect: model.webSearchDialect)
         var text = ""
@@ -197,19 +173,13 @@ final class CompilationToolbox {
 
     private func load(_ url: URL) async throws -> QuestionFetch.Page {
         do {
-            return .html(try await PageFetcher.html(url))
+            return .html(try await sourceStore.html(for: url))
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             if Task.isCancelled { throw CancellationError() }
             var status = CompilationTools.FetchStatus.failed
             if case let .http(code)? = error as? PageFetcher.FetchError { status = .forHTTP(code) }
-            if let deepSeek, let data = try? await post(deepSeek, "fetch", ["url": .string(url.absoluteString)], timeout: 60),
-               let value = try? JSONDecoder().decode(JSONValue.self, from: data),
-               let markdown = value["content"]?.stringValue, !markdown.isEmpty {
-                compilation.costCNY += Self.deepSeekToolPriceUSD * AppSettingsKey.usdToCNYRate
-                return .fetched(title: value["title"]?.stringValue ?? "", markdown: markdown)
-            }
             return .failed(status, ChatErrorDescription.describe(error))
         }
     }
@@ -425,20 +395,6 @@ final class CompilationToolbox {
         return Step(outcome: ToolLoop.Outcome(["ok": true], stop: true))
     }
 
-    // MARK: - DeepSeek Search API / Fetch API
-
-    private func post(_ api: (base: URL, key: String), _ path: String, _ body: JSONValue, timeout: TimeInterval) async throws -> Data {
-        var request = URLRequest(url: api.base.appending(path: path), timeoutInterval: timeout)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(api.key)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ChatServiceError.http(status: http.statusCode, message: APIErrorMessage.extract(from: data))
-        }
-        return data
-    }
 }
 
 /// 从一个网页取一道原题：下载、按那几个字定位、下载图片。工具和"重新获取"共用。
@@ -470,7 +426,7 @@ enum QuestionFetch {
         case failure(CompilationTools.FetchStatus, String?)
     }
 
-    /// load 负责下载网页（工具里还会在被拒绝时改用 Fetch API）。
+    /// load 负责读取原始网页；历史 Markdown 输入保留兼容。
     static func attempt(
         url: URL, anchor: String, lastAnchor: String, number: String,
         load: (URL) async throws -> Page
@@ -505,8 +461,11 @@ enum QuestionFetch {
 
     /// 把取到的原文、图和网站解析存进这道题，替换原来的。
     static func apply(_ attempt: Attempt, to question: ExamQuestion, context: ModelContext) {
-        for image in question.images ?? [] { context.delete(image) }
-        question.images = []
+        let keepAnswer = question.answerKind == .ai && !question.answer.isEmpty
+        let answerImages = keepAnswer ? Set(CompilationCenter.imageIDs(in: question.answer)) : []
+        let retainedImages = (question.images ?? []).filter { answerImages.contains($0.id) }
+        for image in question.images ?? [] where !answerImages.contains(image.id) { context.delete(image) }
+        question.images = retainedImages
         var assets: [Int: UUID] = [:]
         for (index, image) in attempt.images {
             let stored = StoredImage(data: image.0, contentType: image.1)
@@ -516,12 +475,17 @@ enum QuestionFetch {
         }
         question.content = CompilationPlanner.assemble(attempt.result.content, assets: assets)
         question.sourceURL = attempt.url.absoluteString
-        if !attempt.result.answer.isEmpty, question.answerKind != .ai || question.answer.isEmpty {
+        if !keepAnswer {
             question.answer = CompilationPlanner.assemble(attempt.result.answer, assets: assets)
-            question.answerKind = .site
-            question.answerSite = CompilationPlanner.siteName(for: attempt.url)
+            question.answerKind = question.answer.isEmpty ? .none : .site
+            question.answerSite = question.answer.isEmpty ? "" : CompilationPlanner.siteName(for: attempt.url)
         }
         question.status = attempt.status
+        question.reviewFingerprint = ""
+        question.reviewRejected = false
+        question.reviewNote = ""
         question.compilation?.pdfData = nil
+        question.compilation?.pdfGeneratedAt = nil
+        question.compilation?.pdfPending = false
     }
 }

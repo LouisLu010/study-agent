@@ -34,7 +34,8 @@
       const height = landscape ? window.innerHeight - 120 : window.innerHeight * 0.55;
       box.style.height = Math.round(Math.max(240, Math.min(900, height))) + 'px';
     } else {
-      box.style.height = Math.round(Math.min(420, Math.max(200, container.clientWidth * (options.aspect || 0.75)))) + 'px';
+      // 横纵坐标等比例（第十版 Beta 3）：按要显示的范围定高宽比，范围是"扁"的就矮一点、"高"的就高一点，空白少一些。
+      box.style.height = Math.round(Math.min(520, Math.max(200, container.clientWidth * (options.aspect || 0.75)))) + 'px';
     }
     container.appendChild(box);
 
@@ -42,22 +43,47 @@
     JXG.Options.text.strokeColor = colors.text;
     JXG.Options.text.fontSize = 13;
 
+    const settings = Object.assign({}, options.board);
+    if (options.equalScale && settings.boundingbox) {
+      settings.boundingbox = equalScaleBox(settings.boundingbox, box.clientWidth || container.clientWidth, box.clientHeight || parseFloat(box.style.height));
+    }
+
     const board = JXG.JSXGraph.initBoard(box.id, Object.assign({
-      keepAspectRatio: false,
+      // 横纵坐标一个单位一样长，双指缩放也只能等比例缩放（第十版 Beta 3）。
+      keepAspectRatio: !!options.equalScale,
       showCopyright: false,
       // JSXGraph 自带的 – o + ← ↓ ↑ → 按钮在聊天里的卡片上显得乱，只在全屏页里显示；卡片上用双指缩放和平移。
       showNavigation: document.body.classList.contains('is-fullscreen'),
       grid: false,
       // 单指上下滑动交给外层列表滚动，双指拖动和缩放图形。
       pan: { enabled: true, needTwoFingers: true },
-      zoom: { enabled: true, wheel: false, pinch: true, needShift: false, min: 0.05, max: 50 },
+      zoom: { enabled: true, wheel: false, pinch: true, needShift: false, min: 0.05, max: 50, pinchHorizontal: !options.equalScale, pinchVertical: !options.equalScale },
       defaultAxes: {
         x: { strokeColor: colors.axis, ticks: { strokeColor: colors.grid, majorHeight: -1, label: { strokeColor: colors.axis } } },
         y: { strokeColor: colors.axis, ticks: { strokeColor: colors.grid, majorHeight: -1, label: { strokeColor: colors.axis } } },
       },
-    }, options.board));
+    }, settings));
     box.style.touchAction = 'pan-y';
     return board;
+  }
+
+  /**
+   * 把 [xmin, ymax, xmax, ymin] 扩成横纵一个单位一样长：哪个方向的单位更长就把那个方向的范围放大，
+   * 中心不变。原来要显示的范围都还在里面。
+   */
+  function equalScaleBox(bbox, width, height) {
+    const [xmin, ymax, xmax, ymin] = bbox;
+    if (!(width > 0 && height > 0)) return bbox;
+    const unit = Math.min(width / (xmax - xmin), height / (ymax - ymin));
+    const cx = (xmin + xmax) / 2, cy = (ymin + ymax) / 2;
+    const halfX = width / unit / 2, halfY = height / unit / 2;
+    return [cx - halfX, cy + halfY, cx + halfX, cy - halfY];
+  }
+
+  /** 等比例时卡片的高宽比：按要显示的范围算，限制在 0.55 到 1.1 之间。 */
+  function aspectFor(xRange, yRange) {
+    const ratio = (yRange[1] - yRange[0]) / (xRange[1] - xRange[0]);
+    return Math.min(1.1, Math.max(0.55, ratio));
   }
 
   function addTitle(container, title) {
@@ -66,6 +92,15 @@
     element.className = 'graph-title';
     element.textContent = title;
     container.appendChild(element);
+  }
+
+  /** JSXGraph 默认把标签当作 HTML；模型给出的标签一律按纯文本显示。 */
+  function labelAttributes(text, style) {
+    return {
+      name: window.StudyRenderer.escapeHTML(text || ''),
+      withLabel: !!text,
+      label: Object.assign({ parse: false, useMathJax: false, useKatex: false }, style),
+    };
   }
 
   const core = window.StudyCore;
@@ -153,6 +188,17 @@
       refresh();
       ctx.setState(null);
     });
+    const overlapNotice = document.createElement('div');
+    overlapNotice.className = 'graph-overlap-notice';
+    overlapNotice.setAttribute('role', 'status');
+    panel.appendChild(overlapNotice);
+    if (ctx.canAsk) {
+      const ask = document.createElement('button');
+      ask.className = 'sa-button graph-ask';
+      ask.textContent = '解释当前状态';
+      ask.addEventListener('click', () => ctx.ask(core.graphStatePrompt(spec, values)));
+      panel.appendChild(ask);
+    }
     panel.appendChild(reset);
     container.appendChild(panel);
 
@@ -175,6 +221,13 @@
         const parts = r.values.map((fn) => core.formatNumber(fn(values), 2));
         readoutRows[i].textContent = r.pair ? '(' + parts.join(', ') + ')' : parts[0];
       });
+      const state = core.graphState(spec, values);
+      const notices = [];
+      if (state.overlaps.length) notices.push('点重合：' + state.overlaps.map((group) => group.join('、')).join('；') +
+        '，只有 ' + state.distinctPointCount + ' 个不同点（数值近似）');
+      if (state.undefinedPoints.length) notices.push('当前未定义：' + state.undefinedPoints.join('、'));
+      overlapNotice.hidden = notices.length === 0;
+      overlapNotice.textContent = notices.join('；');
       reset.hidden = isDefault();
     }
 
@@ -195,7 +248,11 @@
     if (ymin === 0) ymin = -(ymax - ymin) * 0.08;
     if (xmax === 0) xmax = (xmax - xmin) * 0.06;
     if (ymax === 0) ymax = (ymax - ymin) * 0.08;
-    const board = createBoard(container, { board: { boundingbox: [xmin, ymax, xmax, ymin], axis: true } });
+    const board = createBoard(container, {
+      board: { boundingbox: [xmin, ymax, xmax, ymin], axis: true },
+      equalScale: true,
+      aspect: aspectFor([xmin, xmax], [ymin, ymax]),
+    });
     container.board = board;
 
     let colorIndex = 0;
@@ -244,7 +301,34 @@
       });
       legend.appendChild(item);
     });
-    if (spec.functions.length > 1) container.appendChild(legend);
+    // 方程曲线（圆、椭圆、双曲线等隐函数）：JSXGraph 的 implicitcurve 按当前视野重新计算，缩放平移后整条曲线跟着延伸。
+    (spec.equations || []).forEach((e) => {
+      const color = nextColor();
+      const jsx = board.create('implicitcurve', [(x, y) => e.at(x, y, values)], {
+        strokeColor: color,
+        strokeWidth: 3,
+        dash: e.dashed ? 2 : 0,
+        highlight: false,
+        withLabel: false,
+      });
+      const item = document.createElement('button');
+      item.className = 'graph-legend-item';
+      item.setAttribute('aria-pressed', 'true');
+      const swatch = document.createElement('i');
+      swatch.style.borderTop = '3px ' + (e.dashed ? 'dashed ' : 'solid ') + color;
+      item.appendChild(swatch);
+      item.appendChild(document.createTextNode(e.label || e.expr));
+      let visible = true;
+      item.addEventListener('click', () => {
+        visible = !visible;
+        jsx.setAttribute({ visible });
+        item.classList.toggle('is-hidden', !visible);
+        item.setAttribute('aria-pressed', String(visible));
+      });
+      legend.appendChild(item);
+    });
+
+    if (spec.functions.length + (spec.equations || []).length > 1) container.appendChild(legend);
     else if (legend.childNodes.length) {
       // 只有一条曲线时图例只是说明，不用来隐藏。
       legend.querySelector('button').disabled = true;
@@ -259,32 +343,27 @@
     });
 
     spec.segments.forEach((s) => {
-      board.create('segment', [hiddenPoint(s.from), hiddenPoint(s.to)], {
+      board.create('segment', [hiddenPoint(s.from), hiddenPoint(s.to)], Object.assign({
         strokeColor: colors.axis,
         strokeWidth: 1.5,
         dash: s.dashed ? 2 : 0,
         fixed: true,
         highlight: false,
-        name: s.label,
-        withLabel: !!s.label,
-      });
+      }, labelAttributes(s.label)));
     });
 
     spec.points.forEach((p) => {
-      board.create('point', [() => p.xAt(values), () => p.yAt(values)], {
-        name: p.label,
-        withLabel: !!p.label,
+      board.create('point', [() => p.xAt(values), () => p.yAt(values)], Object.assign({
         fixed: true,
         size: 3,
         strokeColor: colors.text,
         fillColor: colors.text,
         highlight: false,
         showInfobox: false,
-        label: { offset: [6, 8] },
-      });
+      }, labelAttributes(p.label, { offset: [6, 8] })));
     });
 
-    if (spec.params.length || spec.readouts.length) {
+    if (spec.params.length || spec.readouts.length || spec.points.length > 1) {
       buildControls(container, spec, values, board, ctx);
     }
 
@@ -316,6 +395,11 @@
     tip.className = 'graph-tip';
     tip.hidden = true;
     box.appendChild(tip);
+    const touchNotice = document.createElement('div');
+    touchNotice.className = 'graph-overlap-notice graph-touch-notice';
+    touchNotice.setAttribute('role', 'status');
+    touchNotice.hidden = true;
+    container.appendChild(touchNotice);
 
     function toScreen(x, y) {
       return [board.origin.scrCoords[1] + x * board.unitX, board.origin.scrCoords[2] - y * board.unitY];
@@ -341,6 +425,10 @@
       const found = core.graphKeyPoints(visible.map((c) => c.fn), x1, x2)
         .filter((p) => p.y <= y1 && p.y >= y2)
         .map((p) => Object.assign(p, { curve: visible[p.curves[0]] }));
+      const touching = found.filter((p) => p.touching).slice(0, MAX_KEY_POINTS);
+      touchNotice.hidden = touching.length === 0;
+      touchNotice.textContent = touching.length ? '检测到切触点（数值近似）：' + touching.map((p) =>
+        '(' + core.formatNumber(p.x, 4) + ', ' + core.formatNumber(p.y, 4) + ')').join('；') : '';
       const modelPoints = spec.points.map((p) => toScreen(p.xAt(values), p.yAt(values)));
       const cx = (x1 + x2) / 2;
       const order = { max: 0, min: 0, intersection: 1, zero: 2 };
@@ -349,7 +437,7 @@
           const [sx, sy] = toScreen(p.x, p.y);
           return !modelPoints.some(([mx, my]) => Math.hypot(mx - sx, my - sy) < 12);
         })
-        .sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(a.x - cx) - Math.abs(b.x - cx))
+        .sort((a, b) => (a.touching ? -1 : order[a.kind]) - (b.touching ? -1 : order[b.kind]) || Math.abs(a.x - cx) - Math.abs(b.x - cx))
         .slice(0, MAX_KEY_POINTS);
       pool.forEach((point, i) => {
         const p = shown[i];
@@ -365,7 +453,7 @@
 
     function showTip(p) {
       const [sx, sy] = toScreen(p.x, p.y);
-      tip.textContent = KIND_NAMES[p.kind] + '  (' + core.formatNumber(p.x, 2) + ', ' + core.formatNumber(p.y, 2) + ')';
+      tip.textContent = (p.touching ? '切触点（数值近似）' : KIND_NAMES[p.kind]) + '  (' + core.formatNumber(p.x, 2) + ', ' + core.formatNumber(p.y, 2) + ')';
       tip.hidden = false;
       const w = box.clientWidth;
       tip.style.left = Math.min(Math.max(4, sx - tip.offsetWidth / 2), w - tip.offsetWidth - 4) + 'px';
@@ -532,5 +620,5 @@
     },
   });
 
-  window.StudyGraph = { loadJSXGraph, createBoard, addTitle, palette, COLORS };
+  window.StudyGraph = { loadJSXGraph, createBoard, addTitle, labelAttributes, palette, COLORS };
 })();

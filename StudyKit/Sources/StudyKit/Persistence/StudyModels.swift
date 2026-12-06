@@ -27,6 +27,8 @@ public final class Mistake {
     public var questionJSON: String = ""
     /// 测验题：答错时的作答，测验组件的状态格式，例如 {"choice":[0]}。
     public var wrongAnswerJSON: String = ""
+    /// 同题再次生成时标准答案不一致：保存候选，暂停自动复习，等用户核对。
+    public var quizAnswerConflictJSON: String = ""
     /// 手动加入的题：用户提问的文字。
     public var questionText: String = ""
     /// 手动加入的题：AI 的解答（Markdown，可以含组件）和组件状态。
@@ -69,6 +71,67 @@ public final class Mistake {
     }
 
     public var isMastered: Bool { masteredAt != nil }
+
+    public var hasQuizAnswerConflict: Bool { kind == .quiz && !quizAnswerConflictJSON.isEmpty }
+
+    public static func quizAnswersAgree(_ first: String, _ second: String) -> Bool {
+        guard let a = JSONValue.parse(first)?["answer"], let b = JSONValue.parse(second)?["answer"] else { return false }
+        if a == b { return true }
+        // 数字、单选和多选的答案按规范化后的内容比较；不比较模型解析文字。
+        if case .number(let x) = a, case .number(let y) = b {
+            return abs(x - y) <= 1e-9 * max(abs(x), abs(y))
+        }
+        let choices: (JSONValue) -> [String]? = { value in
+            if case .string(let text) = value { return [text.uppercased()] }
+            if case .array(let items) = value {
+                let strings = items.compactMap(\.stringValue)
+                return strings.count == items.count ? strings.map { $0.uppercased() }.sorted() : nil
+            }
+            return nil
+        }
+        guard let left = choices(a), let right = choices(b) else { return false }
+        return left == right
+    }
+
+    public static func quizAnswerText(_ json: String) -> String {
+        guard let value = JSONValue.parse(json)?["answer"] else { return "" }
+        return value.arrayValue?.compactMap(\.stringValue).joined(separator: "、") ?? value.stringValue ?? ""
+    }
+
+    /// 用户手动核对后更新答案。旧解析和作答不再可靠，清除并从第一档重新复习。
+    @discardableResult
+    public func correctQuizAnswer(_ text: String) -> Bool {
+        guard kind == .quiz, var question = JSONValue.parse(questionJSON)?.objectValue else { return false }
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: JSONValue
+        if question["type"]?.stringValue == "choice" || question["options"] != nil {
+            guard let options = question["options"]?.arrayValue, !options.isEmpty else { return false }
+            let letters = Array("ABCDEFGH".prefix(options.count))
+            let selected = input.uppercased().filter { !$0.isWhitespace && !",，、".contains($0) }
+            guard !selected.isEmpty, selected.allSatisfy({ letters.contains($0) }) else { return false }
+            let choices = Array(Set(selected)).sorted().map { JSONValue.string(String($0)) }
+            value = choices.count == 1 ? choices[0] : .array(choices)
+            if choices.count > 1 { question["multiple"] = .bool(true) }
+            question.removeValue(forKey: "optionExplanations")
+        } else {
+            let parts = input.split(separator: "/", omittingEmptySubsequences: false)
+            let number: Double?
+            if parts.count == 2, let numerator = Double(parts[0]), let denominator = Double(parts[1]), denominator != 0 {
+                number = numerator / denominator
+            } else { number = Double(input) }
+            guard let number, number.isFinite else { return false }
+            value = .number(number)
+            // 原误差可能是按旧答案设定的；恢复默认误差。
+            question.removeValue(forKey: "tolerance")
+        }
+        question["answer"] = value
+        question["explanation"] = .string("标准答案已手动订正，原解析已清除。")
+        questionJSON = JSONValue.object(question).jsonString
+        quizAnswerConflictJSON = ""
+        wrongAnswerJSON = ""
+        ReviewSchedule.reset(self)
+        return true
+    }
 
     public var imageData: [Data] {
         (images ?? []).sorted { $0.index < $1.index }.compactMap(\.data)
@@ -171,5 +234,6 @@ public enum StudyAgentSchema {
         Provider.self, ChatModel.self, Conversation.self, Message.self, Attachment.self,
         Mistake.self, MistakeImage.self, Bookmark.self, StudyEvent.self,
         ResearchNote.self, Compilation.self, ExamQuestion.self, StoredImage.self,
+        ConceptCard.self, ConceptLink.self,
     ]
 }
