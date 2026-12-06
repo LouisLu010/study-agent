@@ -280,10 +280,10 @@ private struct AssistantMessageView: View {
             }
             fullscreenKey = nil
         }) { request in
-            ComponentFullscreenView(request: request) { state in
+            ComponentFullscreenView(request: request, onState: { state in
                 message.componentStateJSON = ComponentStateStore.updating(message.componentStateJSON, key: request.key, state: state)
                 try? context.save()
-            }
+            }, onAsk: onAsk)
         }
         .confirmationDialog(
             "公式",

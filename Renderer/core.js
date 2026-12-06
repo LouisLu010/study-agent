@@ -279,8 +279,11 @@
       } else if (isDigit(ch) || (ch === '.' && isDigit(text[i + 1] || ''))) {
         let j = i;
         while (j < text.length && (isDigit(text[j]) || text[j] === '.')) j++;
+        // e/E 后紧跟整数指数才是科学计数法；单独的 e 仍然是自然常数。
+        const exponent = /^[eE][+-]?\d+/.exec(text.slice(j));
+        if (exponent) j += exponent[0].length;
         const value = Number(text.slice(i, j));
-        if (Number.isNaN(value)) throw new Error('数字格式不对：' + text.slice(i, j));
+        if (!Number.isFinite(value)) throw new Error('数字格式不对：' + text.slice(i, j));
         tokens.push({ type: 'number', value });
         i = j;
       } else if (NAME_START.test(ch)) {
@@ -556,6 +559,11 @@
     return trimmed === '-0' ? '0' : trimmed;
   }
 
+  /** 测验答案保留有效数字，不能把电荷量、浓度等小量四舍五入成 0。 */
+  function formatAnswerNumber(value) {
+    return Number.isFinite(value) ? String(Number(value.toPrecision(8))) : '—';
+  }
+
   /**
    * 实时公式：把模板里的 {a} 换成参数的当前值，并整理正负号，
    * 例如 "y = {a}x^2 + {b}x" 在 b = -2 时得到 "y = 1x^2 - 2x"。
@@ -713,6 +721,41 @@
     }
   }
 
+  /** 当前参数下的点、读数及重合关系，不依赖屏幕像素，也不把重合点重复计数。 */
+  function graphState(spec, values) {
+    const allPoints = spec.points.map((p, i) => ({ label: p.label || '点' + (i + 1), x: p.xAt(values), y: p.yAt(values) }));
+    const defined = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
+    const points = allPoints.filter(defined);
+    const groups = [];
+    const same = (a, b) => Math.abs(a - b) <= 1e-12 + 1e-10 * Math.max(Math.abs(a), Math.abs(b));
+    points.forEach((point) => {
+      const group = groups.find((g) => same(g[0].x, point.x) && same(g[0].y, point.y));
+      if (group) group.push(point);
+      else groups.push([point]);
+    });
+    return {
+      points,
+      distinctPointCount: groups.length,
+      overlaps: groups.filter((g) => g.length > 1).map((g) => g.map((p) => p.label)),
+      undefinedPoints: allPoints.filter(p => !defined(p)).map(p => p.label),
+      readouts: spec.readouts.map((r) => ({ label: r.label || '读数', values: r.values.map((fn) => fn(values)), pair: r.pair })),
+    };
+  }
+
+  function graphStatePrompt(spec, values) {
+    const state = graphState(spec, values);
+    const lines = ['请结合原题和推导解释这张坐标图的当前状态，不要按初始滑块值解释。',
+      '图：' + (spec.title || '坐标图')];
+    if (spec.params.length) lines.push('当前参数：' + spec.params.map((p) => p.name + '=' + formatAnswerNumber(values[p.name])).join('，'));
+    if (spec.functions.length) lines.push('函数：' + spec.functions.map((f) => f.expr).join('；'));
+    if (spec.equations.length) lines.push('方程：' + spec.equations.map((e) => e.expr).join('；'));
+    if (state.points.length) lines.push('当前点：' + state.points.map((p) => p.label + '(' + formatAnswerNumber(p.x) + ', ' + formatAnswerNumber(p.y) + ')').join('；'));
+    state.readouts.forEach((r) => lines.push(r.label + '：' + (r.pair ? '(' : '') + r.values.map(formatAnswerNumber).join(', ') + (r.pair ? ')' : '')));
+    if (state.overlaps.length) lines.push('检测到重合：' + state.overlaps.map((g) => g.join('、')).join('；') + '，只有 ' + state.distinctPointCount + ' 个不同点（数值近似）。');
+    if (state.undefinedPoints.length) lines.push('当前未定义的点：' + state.undefinedPoints.join('、'));
+    return lines.join('\n');
+  }
+
   // ---------- 坐标图的关键点（第八版） ----------
 
   /**
@@ -778,12 +821,18 @@
     }
 
     function roots(g, gs, scale, onRoot) {
+      // 两条完全重合的函数不应被标出任意一个虚假的孤立交点。
+      const finite = gs.filter(Number.isFinite);
+      if (finite.length && finite.every((v) => v === 0)) return;
       for (let i = 0; i < n; i++) {
         const a = gs[i];
         const b = gs[i + 1];
         if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
         if (a === 0) {
-          if (i === 0 || gs[i - 1] !== 0) onRoot(xs[i]);
+          if (i === 0 || gs[i - 1] !== 0) {
+            const touching = i > 0 && Number.isFinite(gs[i - 1]) && gs[i - 1] * b > 0;
+            onRoot(xs[i], touching);
+          }
           continue;
         }
         if (a * b >= 0) continue;
@@ -792,6 +841,15 @@
         // 间断点两边也会变号，细化后的值不接近 0 就不是零点。
         if (Math.abs(g(x)) > 1e-6 * (1 + scale)) continue;
         onRoot(x);
+      }
+      // 差值在相切处可能不变号。找同号的局部绝对值极小值，再检查残差是否接近机器精度。
+      // 只靠粗略阈值会把很接近但没有相交的曲线误标为相切。
+      for (let i = 1; i < n; i++) {
+        const [a, b, c] = [gs[i - 1], gs[i], gs[i + 1]];
+        if (![a, b, c].every(Number.isFinite) || a * b <= 0 || b * c <= 0) continue;
+        if (!(Math.abs(b) < Math.abs(a) && Math.abs(b) <= Math.abs(c))) continue;
+        const x = golden((v) => Math.abs(g(v)), xs[i - 1], xs[i + 1], -1);
+        if (Number.isFinite(x) && Math.abs(g(x)) <= 64 * Number.EPSILON * Math.max(scale, Number.MIN_VALUE)) onRoot(x, true);
       }
     }
 
@@ -820,16 +878,16 @@
         const g = (x) => safe(fns[i], x) - safe(fns[j], x);
         const gs = values[i].map((y, k) => y - values[j][k]);
         const scale = Math.max(scaleOf(values[i]), scaleOf(values[j]));
-        roots(g, gs, scale, (x) => {
+        roots(g, gs, scale, (x, touching = false) => {
           const y = safe(fns[i], x);
-          if (Number.isFinite(y)) result.push({ kind: 'intersection', x, y, curves: [i, j] });
+          if (Number.isFinite(y)) result.push({ kind: 'intersection', touching, x, y, curves: [i, j] });
         });
       }
     }
 
     // 同一个点只留一个（例如零点同时是极值点时留极值）。
     const order = { max: 0, min: 0, intersection: 1, zero: 2 };
-    result.sort((a, b) => order[a.kind] - order[b.kind]);
+    result.sort((a, b) => (a.touching ? -1 : order[a.kind]) - (b.touching ? -1 : order[b.kind]));
     const kept = [];
     const eps = span * 2e-3;
     result.forEach((p) => {
@@ -939,8 +997,11 @@
   function evaluateNumberInput(text) {
     if (typeof text !== 'string' || !text.trim()) return NaN;
     try {
-      // 允许全角符号和中文逗号小数点之类的常见写法。
-      const normalized = text.trim().replace(/，/g, ',').replace(/。/g, '.').replace(/／/g, '/').replace(/,/g, '');
+      // 只去掉合法的千位分隔符，不能把 1，5 读成 15；函数参数里的逗号也要保留。
+      let normalized = text.trim().normalize('NFKC').replace(/。/g, '.');
+      if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(normalized)) {
+        normalized = normalized.replace(/,/g, '');
+      }
       return compileExpression(normalized)(NaN);
     } catch (error) {
       return NaN;
@@ -950,10 +1011,14 @@
   /** 数值答案是否正确。默认允许 1% 的相对误差。 */
   function isNumberCorrect(value, question) {
     if (!Number.isFinite(value)) return false;
-    const tolerance = question.tolerance !== null
+    const answer = question.answer;
+    if (!Number.isFinite(answer)) return false;
+    const tolerance = question.tolerance != null
       ? question.tolerance
-      : Math.max(1e-9, Math.abs(question.answer) * 0.01);
-    return Math.abs(value - question.answer) <= tolerance + 1e-12;
+      : (answer === 0 ? 1e-12 : Math.abs(answer) * 0.01);
+    // 浮点误差与答案数量级相关；固定的绝对下限会把极小的非零答案判成零。
+    const rounding = Number.EPSILON * Math.max(Math.abs(value), Math.abs(answer), tolerance) * 4;
+    return Math.abs(value - answer) <= tolerance + rounding;
   }
 
   function parseQuizSpec(source) {
@@ -1054,7 +1119,7 @@
         q.options.forEach((o, k) => lines.push('   ' + LETTERS[k] + '. ' + o));
         lines.push('   答案：' + q.answer.map((k) => LETTERS[k]).join('、'));
       } else {
-        lines.push('   答案：' + formatNumber(q.answer, 4) + (q.unit ? ' ' + q.unit : ''));
+        lines.push('   答案：' + formatAnswerNumber(q.answer) + (q.unit ? ' ' + q.unit : ''));
       }
       if (q.explanation) lines.push('   解析：' + q.explanation);
     });
@@ -2177,15 +2242,19 @@
       Object.keys(raw.params && typeof raw.params === 'object' ? raw.params : {}).forEach((name) => {
         if (!known.includes(name) && !(definition.flags || []).includes(name)) warnings.push('忽略了不认识的参数 ' + name);
       });
-      const params = definition.params.map((d) => {
+      const params = [];
+      for (const d of definition.params) {
         let value = d.value;
         if (given[d.name] !== undefined) {
           value = toNumber(given[d.name], '参数 ' + d.name);
-          if (value < d.min || value > d.max) warnings.push('参数 ' + d.name + ' 超出范围，已调整到 ' + d.min + ' 到 ' + d.max + ' 之间');
-          value = Math.min(d.max, Math.max(d.min, value));
+          if (value < d.min || value > d.max) {
+            // 这不是 JSON 格式错误，不能让自动修复擅自换成另一道题的数据。
+            return { ok: false, unavailable: true, error: '参数 ' + d.label + ' (' + d.name + ') = ' + value +
+              ' 超出支持范围 [' + d.min + ', ' + d.max + '] ' + d.unit + '；不能按原题数据模拟。' };
+          }
         }
-        return Object.assign({}, d, { value });
-      });
+        params.push(Object.assign({}, d, { value }));
+      }
       const values = {};
       params.forEach((d) => { values[d.name] = d.value; });
       // 开关类的选项（不是滑块），例如 stopAtRest
@@ -2205,6 +2274,25 @@
 
   function buildSimulation(kind, values) {
     return SIMULATIONS[kind].build(values);
+  }
+
+  /** 解释当前模拟时，发送当前参数、单位、时刻和实际计算出的读数，而不是原始 JSON。 */
+  function simulationStatePrompt(spec, values, model, time) {
+    const lines = ['请结合原题解释这次模拟的当前状态、物理规律和读数，不要按初始参数解释。',
+      '模拟：' + (spec.title || spec.label) + '（' + spec.kind + '）',
+      '参数：' + spec.params.map((p) => p.name + '（' + p.label + '）=' + formatAnswerNumber(values[p.name]) + ' ' + p.unit).join('；')];
+    const flags = Object.keys(values).filter((name) => !spec.params.some((p) => p.name === name));
+    if (flags.length) lines.push('选项：' + flags.map((name) => name + '=' + values[name]).join('；'));
+    const describe = (items) => items.map((r) => r.label + '：' + formatAnswerNumber(r.value) + (r.unit ? ' ' + r.unit : '')).join('；');
+    if (model && model.duration > 0) {
+      lines.push('时刻：' + (model.clock ? model.clock(time) : 't = ' + formatAnswerNumber(time) + ' s'));
+      lines.push('计算结果：' + describe(model.results));
+      const live = model.live ? model.live(time) : [];
+      if (live.length) lines.push('实时读数：' + describe(live));
+    } else {
+      lines.push('当前参数无法完成模拟，请解释为什么。');
+    }
+    return lines.join('\n');
   }
 
   function simulationKinds() {
@@ -2302,7 +2390,7 @@
       const result = parseComponent(fence.language, fence.content);
       const text = result.ok
         ? COMPONENTS[fence.language].toText(result.value)
-        : '[' + componentLabel(fence.language) + ']';
+        : '[' + componentLabel(fence.language) + (result.unavailable ? '：' + result.error : '') + ']';
       lines.splice(fence.start, fence.end - fence.start, text);
     }
     // 引用角标只留编号，链接在出处列表里。
@@ -2485,8 +2573,11 @@
     compileExpression,
     parseGraphSpec,
     graphKeyPoints,
+    graphState,
+    graphStatePrompt,
     fillFormula,
     formatNumber,
+    formatAnswerNumber,
     decimalsForStep,
     parseQuizSpec,
     quizQuestionToJSON,
@@ -2497,6 +2588,7 @@
     parseChartSpec,
     parseSimulationSpec,
     buildSimulation,
+    simulationStatePrompt,
     simulationCamera,
     scaleBar,
     simulationKinds,

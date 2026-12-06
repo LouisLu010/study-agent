@@ -31,7 +31,7 @@ public enum ReviewSchedule {
 
     /// 已经到期的题（截至今天结束），掌握了的不算。
     public static func isDue(_ mistake: Mistake, now: Date = .now, calendar: Calendar = .current) -> Bool {
-        !mistake.isMastered && mistake.dueAt <= endOfDay(now, calendar: calendar)
+        !mistake.isMastered && !mistake.hasQuizAnswerConflict && mistake.dueAt <= endOfDay(now, calendar: calendar)
     }
 
     /// 到期日按天算：几天后的 0 点，这样当天任何时候打开都能复习。

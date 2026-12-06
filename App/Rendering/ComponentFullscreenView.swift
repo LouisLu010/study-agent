@@ -14,6 +14,7 @@ struct ComponentFullscreenView: View {
     let request: FullscreenComponent
     /// 组件状态变化（nil 表示复位），写回原消息里这个组件的键。
     let onState: (Any?) -> Void
+    let onAsk: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 480
@@ -29,6 +30,10 @@ struct ComponentFullscreenView: View {
                     componentStateJSON: request.stateJSON.isEmpty ? "" : "{\"c0\":\(request.stateJSON)}",
                     height: $height,
                     onComponentState: { _, state in onState(state) },
+                    onAsk: { text in
+                        dismiss()
+                        onAsk(text)
+                    },
                     fullscreenSurface: true
                 )
                 .frame(height: height)

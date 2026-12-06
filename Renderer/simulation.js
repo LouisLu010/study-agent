@@ -707,6 +707,15 @@
       input.addEventListener('touchcancel', endDrag);
     });
     const reset = el('button', 'sa-button graph-reset', '复位');
+    if (ctx.canAsk) {
+      const ask = el('button', 'sa-button simulation-ask', '解释当前状态');
+      ask.addEventListener('click', () => {
+        playing = false;
+        paint();
+        ctx.ask(core.simulationStatePrompt(spec, values, model, time));
+      });
+      panel.appendChild(ask);
+    }
     panel.appendChild(reset);
     container.appendChild(panel);
 
@@ -932,7 +941,8 @@
       });
       reset.hidden = isDefault();
       if (!dragging) updateCamera();
-      if (model) readoutRows(results, model.results);
+      if (model && model.duration > 0) readoutRows(results, model.results);
+      else results.textContent = '当前参数无法完成模拟';
       hidePop();
       time = 0;
       playing = true;

@@ -269,6 +269,15 @@ body.is-fullscreen .simulation-stage { height: 55vh; min-height: 260px; }
 }
 .sa-error-title { font-weight: 600; }
 .sa-error-detail { color: var(--secondary); font-size: 0.9em; margin: 2px 0 6px; }
+.sa-component-warning, .graph-overlap-notice {
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 6px 0;
+  font-size: 0.86em;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
 .sa-component-error summary { color: var(--accent); cursor: pointer; }
 .sa-component-error pre {
   margin: 6px 0 0;
