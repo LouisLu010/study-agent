@@ -112,6 +112,8 @@ private struct AssistantMessageView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(GenerationCenter.self) private var generation
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @State private var keeper = BackgroundKeeper.shared
     @State private var webHeight: CGFloat
     @State private var tappedFormula: String?
@@ -121,6 +123,8 @@ private struct AssistantMessageView: View {
     @State private var isBookmarked = false
     /// 每点一次收藏加一，只在点按时播放图标动画（打开页面时读到已收藏不播放）。
     @State private var bookmarkTaps = 0
+    @State private var bookmarkedComponents: Set<String> = []
+    @State private var componentBookmarkFeedback = 0
     @State private var noteDraft: NoteDraftRequest?
     @State private var canvasDraft: CanvasDraft?
     /// 正在全屏显示的组件，和它在这条消息里的组件键。
@@ -203,9 +207,13 @@ private struct AssistantMessageView: View {
                     onQuizResult: onQuizResult,
                     recordsMistakes: true,
                     handle: webHandle,
-                    onFullscreen: { key, markdown, state in
-                        fullscreenKey = key
-                        fullscreen = FullscreenComponent(key: key, markdown: markdown, stateJSON: state)
+                    onFullscreen: { request in
+                        fullscreenKey = request.key
+                        fullscreen = request
+                    },
+                    bookmarkedComponents: bookmarkedComponents,
+                    onBookmarkComponent: { key, type, markdown, title in
+                        toggleComponentBookmark(key: key, type: type, markdown: markdown, title: title)
                     },
                     repairState: message.conversation.map { generation.repairState(for: message, in: $0) } ?? ComponentRepairState(),
                     onComponentError: { report in
@@ -278,6 +286,8 @@ private struct AssistantMessageView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { bookmarkedComponents = StudyCenter.bookmarkedComponentContents(for: message.id, in: context) }
+        .sensoryFeedback(.impact(weight: .light), trigger: componentBookmarkFeedback) { _, _ in fullscreenKey == nil }
         .sheet(item: $shareItem) { item in
             ShareSheet(items: item.items)
                 .presentationDetents([.medium, .large])
@@ -293,10 +303,18 @@ private struct AssistantMessageView: View {
             }
             fullscreenKey = nil
         }) { request in
-            ComponentFullscreenView(request: request, onState: { state in
-                message.componentStateJSON = ComponentStateStore.updating(message.componentStateJSON, key: request.key, state: state)
-                try? context.save()
-            }, onAsk: onAsk)
+            ComponentFullscreenView(
+                request: request,
+                onState: { state in
+                    message.componentStateJSON = ComponentStateStore.updating(message.componentStateJSON, key: request.key, state: state)
+                    try? context.save()
+                },
+                onAsk: onAsk,
+                isBookmarked: bookmarkedComponents.contains(request.markdown),
+                onToggleBookmark: {
+                    toggleComponentBookmark(key: request.key, type: request.type, markdown: request.markdown, title: request.title)
+                }
+            )
         }
         .confirmationDialog(
             "公式",
@@ -312,6 +330,27 @@ private struct AssistantMessageView: View {
             }
         } message: { tex in
             Text(tex)
+        }
+    }
+
+    private func toggleComponentBookmark(key: String, type: String, markdown: String, title: String) {
+        do {
+            let isBookmarked = try StudyCenter.toggleComponentBookmark(
+                message, componentKey: key, type: type, markdown: markdown, title: title, context: context
+            )
+            if isBookmarked {
+                bookmarkedComponents.insert(markdown)
+                if fullscreen == nil {
+                    toasts.show("已收藏此组件", scope: .chat, actionTitle: "去查看") {
+                        navigation.selection = .bookmarks
+                    }
+                }
+            } else {
+                bookmarkedComponents.remove(markdown)
+            }
+            componentBookmarkFeedback += 1
+        } catch {
+            toasts.show("无法更新组件收藏：\(error.localizedDescription)", scope: .chat, actionTitle: "关闭") {}
         }
     }
 

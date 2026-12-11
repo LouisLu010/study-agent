@@ -177,7 +177,7 @@ public final class MistakeImage {
     }
 }
 
-/// 收藏的一整条回答。
+/// 收藏的一整条回答或单个组件。
 @Model
 public final class Bookmark {
     public var id: UUID = UUID()
@@ -190,6 +190,8 @@ public final class Bookmark {
     public var modelName: String = ""
     public var sourceConversationID: UUID?
     public var sourceMessageID: UUID?
+    public var componentType: String = ""
+    public var sourceComponentKey: String = ""
 
     public init(title: String, content: String) {
         self.title = title
@@ -199,6 +201,36 @@ public final class Bookmark {
     public var subject: Subject? {
         get { Subject(rawValue: subjectRaw) }
         set { subjectRaw = newValue?.rawValue ?? "" }
+    }
+
+    public var isComponent: Bool { !componentType.isEmpty }
+    public var componentTypeLabel: String { Self.componentTypeLabel(for: componentType) }
+
+    public static func componentTypeLabel(for type: String) -> String {
+        switch type {
+        case "graph": "坐标图"
+        case "geometry": "几何图"
+        case "chart": "图表"
+        case "simulation": "模拟"
+        case "quiz": "测验"
+        case "steps": "分步讲解"
+        default: "组件"
+        }
+    }
+
+    public static func componentKey(for markdown: String) -> String {
+        let source = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digest = SHA256.hash(data: Data(source.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func componentTitle(type: String, specTitle: String, conversationTitle: String) -> String {
+        let title = specTitle.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !title.isEmpty { return title.count > 40 ? String(title.prefix(40)) + "…" : title }
+        let label = componentTypeLabel(for: type)
+        let conversation = conversationTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !conversation.isEmpty && conversation != Conversation.defaultTitle { return "\(conversation) · \(label)" }
+        return label
     }
 }
 

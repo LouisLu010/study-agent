@@ -67,8 +67,10 @@ struct MessageWebView: UIViewRepresentable {
     var handle: WebViewHandle?
     /// 这是全屏页（第八版）：画面更大，横屏时参数面板在侧边。
     var fullscreenSurface = false
-    /// 模拟、坐标图、几何图卡片上的全屏按钮：(组件键, 只有这个组件的 Markdown, 它的状态 JSON)。为 nil 时不显示按钮。
-    var onFullscreen: ((String, String, String) -> Void)?
+    var onFullscreen: ((FullscreenComponent) -> Void)?
+    var bookmarkedComponents: Set<String> = []
+    /// 组件键、类型、Markdown 和标题。为 nil 时不显示收藏按钮。
+    var onBookmarkComponent: ((String, String, String, String) -> Void)?
     /// 组件格式有误时只重新生成这一个组件（第九版）。
     var repairState = ComponentRepairState()
     /// 生成完的完整渲染里有格式有误的组件。刚生成完的回答会自动重新生成一次。
@@ -114,6 +116,7 @@ struct MessageWebView: UIViewRepresentable {
         context.coordinator.update(content: content, isStreaming: isStreaming)
         context.coordinator.updateCanRegenerate(canRegenerate)
         context.coordinator.updateRepairState(repairState)
+        context.coordinator.updateBookmarkedComponents(bookmarkedComponents)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -129,7 +132,7 @@ struct MessageWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         static let messageNames = [
             "ready", "height", "formula", "copy", "state", "ask", "regenerate", "scrollLock", "quizResult", "reveal", "fullscreen",
-            "componentError", "repairComponent",
+            "componentError", "repairComponent", "bookmarkComponent",
         ]
 
         /// 被暂停滚动的聊天列表。手势结束或 WebView 被回收时恢复。
@@ -183,6 +186,7 @@ struct MessageWebView: UIViewRepresentable {
         private var didSendInitialOptions = false
         private var sentCanRegenerate: Bool?
         private var sentRepairState: ComponentRepairState?
+        private var sentBookmarkedComponents: Set<String>?
         private var rendered: (content: String, isStreaming: Bool)?
         private var pending: (content: String, isStreaming: Bool)?
         private var throttleTask: Task<Void, Never>?
@@ -216,6 +220,7 @@ struct MessageWebView: UIViewRepresentable {
             didSendInitialOptions = false
             sentCanRegenerate = nil
             sentRepairState = nil
+            sentBookmarkedComponents = nil
             rendererNavigation = webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         }
 
@@ -249,6 +254,18 @@ struct MessageWebView: UIViewRepresentable {
                 "repairing": Dictionary(uniqueKeysWithValues: value.repairing.map { ($0, true) }),
                 "repairFailed": value.failures,
             ]
+        }
+
+        func updateBookmarkedComponents(_ value: Set<String>) {
+            guard isReady, didSendInitialOptions, sentBookmarkedComponents != value, let webView else { return }
+            sentBookmarkedComponents = value
+            webView.callAsyncJavaScript(
+                "window.StudyRenderer.setOptions({ bookmarked })",
+                arguments: ["bookmarked": Array(value)],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
         }
 
         func update(content: String, isStreaming: Bool) {
@@ -328,12 +345,15 @@ struct MessageWebView: UIViewRepresentable {
                 sentCanRegenerate = canRegenerate
                 let repair = parent?.repairState ?? ComponentRepairState()
                 sentRepairState = repair
+                let bookmarked = parent?.bookmarkedComponents ?? []
+                sentBookmarkedComponents = bookmarked
                 webView.callAsyncJavaScript(
                     """
                     let state = {};
                     try { state = stateJSON ? JSON.parse(stateJSON) : {}; } catch (e) {}
                     window.StudyRenderer.render(text, streaming, {
                         state, canRegenerate, recordsMistakes, canAsk, canRedoQuiz, grouped, fullscreen, canFullscreen, canRepair, repairing, repairFailed,
+                        canBookmark, bookmarked,
                     });
                     """,
                     arguments: Self.repairArguments(repair).merging([
@@ -347,6 +367,8 @@ struct MessageWebView: UIViewRepresentable {
                         "grouped": parent?.groupedSurface ?? false,
                         "fullscreen": parent?.fullscreenSurface ?? false,
                         "canFullscreen": parent?.onFullscreen != nil,
+                        "canBookmark": parent?.onBookmarkComponent != nil,
+                        "bookmarked": Array(bookmarked),
                     ]) { _, new in new },
                     in: nil,
                     in: .page,
@@ -395,12 +417,19 @@ struct MessageWebView: UIViewRepresentable {
                 }
             case "scrollLock":
                 setOuterScrollLocked((body as? NSNumber)?.boolValue ?? false)
-            case "fullscreen":
+            case "fullscreen", "bookmarkComponent":
                 guard let payload = body as? [String: Any],
-                      let key = payload["key"] as? String,
-                      let markdown = payload["markdown"] as? String
+                      let key = payload["key"] as? String, !key.isEmpty,
+                      let type = payload["type"] as? String, !type.isEmpty,
+                      let markdown = payload["markdown"] as? String, !markdown.isEmpty,
+                      let title = payload["title"] as? String
                 else { return }
-                parent?.onFullscreen?(key, markdown, payload["state"] as? String ?? "")
+                if name == "bookmarkComponent" {
+                    parent?.onBookmarkComponent?(key, type, markdown, title)
+                } else {
+                    let state = payload["state"] as? String ?? ""
+                    parent?.onFullscreen?(FullscreenComponent(key: key, type: type, markdown: markdown, title: title, stateJSON: state))
+                }
             case "reveal":
                 guard let payload = body as? [String: Any],
                       let top = (payload["top"] as? NSNumber)?.doubleValue,

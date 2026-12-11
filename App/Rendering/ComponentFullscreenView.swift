@@ -4,7 +4,9 @@ import SwiftUI
 struct FullscreenComponent: Identifiable {
     let id = UUID()
     let key: String
+    let type: String
     let markdown: String
+    let title: String
     let stateJSON: String
 }
 
@@ -15,6 +17,8 @@ struct ComponentFullscreenView: View {
     /// 组件状态变化（nil 表示复位），写回原消息里这个组件的键。
     let onState: (Any?) -> Void
     let onAsk: (String) -> Void
+    var isBookmarked = false
+    var onToggleBookmark: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var height: CGFloat = 480
@@ -42,6 +46,17 @@ struct ComponentFullscreenView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let onToggleBookmark {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onToggleBookmark) {
+                            Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce, value: isBookmarked)
+                        }
+                        .accessibilityLabel(isBookmarked ? "取消收藏此组件" : "收藏此组件")
+                        .sensoryFeedback(.impact(weight: .light), trigger: isBookmarked)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }

@@ -21,7 +21,7 @@
 
   const definitions = {};
   const specs = new Map();
-  // 组件代码块的原文，全屏时把这一个组件交给 Swift 单独显示。
+  // 组件代码块的原文，收藏或全屏时交给 Swift 单独显示。
   const sources = new Map();
   /** 可以全屏的组件（第八版）。图表不加全屏。 */
   const FULLSCREEN_TYPES = ['simulation', 'graph', 'geometry'];
@@ -82,6 +82,55 @@
   }
 
   const EXPAND_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>';
+  const BOOKMARK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8v11L8 10.8l-4 2.7z"/></svg>';
+
+  function componentMarkdown(element) {
+    return '```' + element.dataset.type + '\n' + sources.get(element.dataset.hash).trim() + '\n```';
+  }
+
+  function componentTitle(element) {
+    const spec = specs.get(element.dataset.hash);
+    if (spec.title) return core.toPreviewText(spec.title);
+    switch (element.dataset.type) {
+      case 'simulation': return core.toPreviewText(spec.label);
+      case 'quiz': return core.toPreviewText(spec.questions[0].question);
+      case 'steps': return core.toPreviewText(spec.steps[0].title);
+      default: return '';
+    }
+  }
+
+  function isComponentBookmarked(element) {
+    return (renderer.getOptions().bookmarked || []).includes(componentMarkdown(element));
+  }
+
+  function updateBookmarkButton(button, element) {
+    const bookmarked = isComponentBookmarked(element);
+    button.classList.toggle('is-bookmarked', bookmarked);
+    button.setAttribute('aria-pressed', String(bookmarked));
+    button.setAttribute('aria-label', bookmarked ? '取消收藏此组件' : '收藏此组件');
+  }
+
+  function bookmarkButton(element) {
+    const button = document.createElement('button');
+    button.className = 'sa-bookmark';
+    button.innerHTML = BOOKMARK_ICON;
+    updateBookmarkButton(button, element);
+    button.addEventListener('click', () => {
+      renderer.post('bookmarkComponent', {
+        key: element.dataset.key,
+        type: element.dataset.type,
+        markdown: componentMarkdown(element),
+        title: componentTitle(element),
+      });
+    });
+    return button;
+  }
+
+  function updateBookmarkButtons(root = document) {
+    root.querySelectorAll('.sa-bookmark').forEach((button) => {
+      updateBookmarkButton(button, button.closest('.sa-component'));
+    });
+  }
 
   /** 卡片右上角的全屏按钮：把这个组件的原文和当前状态交给 Swift，在原生的全屏页里单独显示。 */
   function fullscreenButton(element) {
@@ -91,11 +140,12 @@
     button.innerHTML = EXPAND_ICON;
     button.addEventListener('click', () => {
       const key = element.dataset.key;
-      const type = element.dataset.type;
       const all = renderer.getOptions().state || {};
       renderer.post('fullscreen', {
         key,
-        markdown: '```' + type + '\n' + (sources.get(element.dataset.hash) || '').trim() + '\n```\n',
+        type: element.dataset.type,
+        markdown: componentMarkdown(element),
+        title: componentTitle(element),
         state: Object.prototype.hasOwnProperty.call(all, key) ? JSON.stringify(all[key]) : '',
       });
     });
@@ -164,7 +214,10 @@
     });
   }
 
-  document.addEventListener('sa-options', () => updateRepairCards());
+  document.addEventListener('sa-options', () => {
+    updateRepairCards();
+    updateBookmarkButtons();
+  });
 
   function register(type, definition) {
     definitions[type] = definition;
@@ -243,9 +296,13 @@
       }
       const header = kindHeader(element.dataset.type);
       const options = renderer.getOptions();
+      const actions = document.createElement('div');
+      actions.className = 'sa-kind-actions';
+      if (options.canBookmark && !options.fullscreen) actions.appendChild(bookmarkButton(element));
       if (FULLSCREEN_TYPES.includes(element.dataset.type) && options.canFullscreen && !options.fullscreen) {
-        header.appendChild(fullscreenButton(element));
+        actions.appendChild(fullscreenButton(element));
       }
+      if (actions.firstChild) header.appendChild(actions);
       element.prepend(header);
       element.drawn = true;
     } catch (error) {

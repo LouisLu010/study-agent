@@ -44,4 +44,53 @@ import Testing
         #expect(MistakePrompts.similar(to: manual).contains("原题见附图"))
         #expect(MistakePrompts.followUp("再讲讲", about: manual).contains("原来解答"))
     }
+
+    @Test func componentAndWholeReplyBookmarksToggleIndependently() throws {
+        let container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let markdown = "```graph\n{\"functions\":[{\"expr\":\"x^2\"}]}\n```"
+        let message = Message(role: .assistant, content: "二次函数\n\n" + markdown, index: 0)
+        context.insert(message)
+
+        #expect(try StudyCenter.toggleComponentBookmark(message, componentKey: "c0", type: "graph", markdown: "\n" + markdown + "\n", title: "抛物线", context: context))
+        #expect(StudyCenter.bookmark(for: message.id, in: context) == nil)
+        #expect(StudyCenter.bookmarkedComponentContents(for: message.id, in: context) == [markdown])
+        #expect(StudyCenter.toggleBookmark(message, context: context))
+        #expect(StudyCenter.bookmark(for: message.id, in: context)?.content == message.content)
+        #expect(try context.fetchCount(FetchDescriptor<Bookmark>()) == 2)
+
+        let stillBookmarked = try StudyCenter.toggleComponentBookmark(message, componentKey: "c0", type: "graph", markdown: markdown, title: "抛物线", context: context)
+        #expect(!stillBookmarked)
+        #expect(StudyCenter.bookmarkedComponentContents(for: message.id, in: context).isEmpty)
+        #expect(StudyCenter.bookmark(for: message.id, in: context) != nil)
+    }
+
+    @Test func componentBookmarkKeepsItsSnapshotAfterSourceConversationIsDeleted() throws {
+        let container = try ModelContainer(for: Schema(StudyAgentSchema.models), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let conversation = Conversation(title: "抛物线")
+        let params = #""params":[{"name":"a","min":0,"max":5,"value":2}]"#
+        let first = "```graph\n{\"functions\":[{\"expr\":\"a*x^2\"}],\(params)}\n```"
+        let markdown = "```graph\n{\"functions\":[{\"expr\":\"a*x\"}],\(params)}\n```"
+        let message = Message(role: .assistant, content: first + "\n\n" + markdown, index: 0)
+        context.insert(conversation)
+        context.insert(message)
+        message.conversation = conversation
+        message.componentStateJSON = #"{"c0":{"a":1},"c1":{"a":3}}"#
+        let messageID = message.id
+        let conversationID = conversation.id
+
+        #expect(try StudyCenter.toggleComponentBookmark(message, componentKey: "c1", type: "graph", markdown: markdown, title: "", context: context))
+        message.componentStateJSON = #"{"c1":{"a":4}}"#
+        context.delete(conversation)
+        try context.save()
+
+        let reopened = ModelContext(container)
+        #expect(try reopened.fetchCount(FetchDescriptor<Conversation>()) == 0)
+        let bookmark = try #require(StudyCenter.componentBookmark(for: messageID, markdown: markdown, in: reopened))
+        #expect(bookmark.sourceConversationID == conversationID)
+        #expect(bookmark.title == "抛物线 · 坐标图")
+        #expect(bookmark.content == markdown)
+        #expect(bookmark.componentStateJSON == #"{"c0":{"a":3}}"#)
+    }
 }

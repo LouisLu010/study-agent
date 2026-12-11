@@ -5,7 +5,9 @@ import SwiftUI
 extension StudyCenter {
     static func bookmark(for messageID: UUID, in context: ModelContext) -> Bookmark? {
         let id: UUID? = messageID
-        let descriptor = FetchDescriptor<Bookmark>(predicate: #Predicate { $0.sourceMessageID == id })
+        let descriptor = FetchDescriptor<Bookmark>(predicate: #Predicate {
+            $0.sourceMessageID == id && $0.sourceComponentKey == ""
+        })
         return try? context.fetch(descriptor).first
     }
 
@@ -28,6 +30,57 @@ extension StudyCenter {
         classify(bookmark, model: conversation?.model, context: context)
         return true
     }
+
+    static func componentBookmark(for messageID: UUID, markdown: String, in context: ModelContext) throws -> Bookmark? {
+        let id: UUID? = messageID
+        let fingerprint = Bookmark.componentKey(for: markdown)
+        var descriptor = FetchDescriptor<Bookmark>(predicate: #Predicate {
+            $0.sourceMessageID == id && $0.sourceComponentKey == fingerprint
+        })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
+    }
+
+    static func bookmarkedComponentContents(for messageID: UUID, in context: ModelContext) -> Set<String> {
+        let id: UUID? = messageID
+        let descriptor = FetchDescriptor<Bookmark>(predicate: #Predicate {
+            $0.sourceMessageID == id && $0.sourceComponentKey != ""
+        })
+        return Set((try? context.fetch(descriptor).map(\.content)) ?? [])
+    }
+
+    static func toggleComponentBookmark(
+        _ message: Message, componentKey stateKey: String, type: String, markdown: String, title: String, context: ModelContext
+    ) throws -> Bool {
+        let conversation = message.conversation
+        let added: Bookmark?
+        if let existing = try componentBookmark(for: message.id, markdown: markdown, in: context) {
+            context.delete(existing)
+            added = nil
+        } else {
+            let content = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bookmark = Bookmark(
+                title: Bookmark.componentTitle(type: type, specTitle: title, conversationTitle: conversation?.title ?? ""),
+                content: content
+            )
+            bookmark.componentType = type
+            bookmark.sourceComponentKey = Bookmark.componentKey(for: content)
+            bookmark.componentStateJSON = ComponentStateStore.subset(message.componentStateJSON, key: stateKey)
+            bookmark.modelName = conversation?.model?.name ?? ""
+            bookmark.sourceConversationID = conversation?.id
+            bookmark.sourceMessageID = message.id
+            context.insert(bookmark)
+            added = bookmark
+        }
+        do {
+            try context.save()
+        } catch {
+            if let added { context.delete(added) }
+            throw error
+        }
+        if let added { classify(added, model: conversation?.model, context: context) }
+        return added != nil
+    }
 }
 
 struct BookmarksView: View {
@@ -46,6 +99,7 @@ struct BookmarksView: View {
             return bookmark.title.localizedStandardContains(query)
                 || bookmark.topic.localizedStandardContains(query)
                 || bookmark.content.localizedStandardContains(query)
+                || (bookmark.isComponent && bookmark.componentTypeLabel.localizedStandardContains(query))
         }
     }
 
@@ -79,7 +133,17 @@ struct BookmarksView: View {
                         summary: String(PlainTextExporter.previewText(from: bookmark.content).prefix(120)),
                         meta: [bookmark.topic, bookmark.createdAt.formatted(.dateTime.month().day())]
                             .filter { !$0.isEmpty }.joined(separator: " · ")
-                    )
+                    ) {
+                        if bookmark.isComponent {
+                            Label(bookmark.componentTypeLabel, systemImage: "bookmark.fill")
+                                .font(.caption2.weight(.semibold))
+                                .fixedSize()
+                                .foregroundStyle(.tint)
+                                .padding(.horizontal, Theme.Spacing.s)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                        }
+                    }
                 }
             }
             .onDelete { offsets in
@@ -145,8 +209,12 @@ struct BookmarkDetailView: View {
                         }
                     }
                 )
-                if !bookmark.modelName.isEmpty {
-                    Text("来自 \(bookmark.modelName) · 收藏于 \(bookmark.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                if bookmark.isComponent || !bookmark.modelName.isEmpty {
+                    Text([
+                        bookmark.isComponent ? "\(bookmark.componentTypeLabel)组件" : nil,
+                        bookmark.modelName.isEmpty ? nil : "来自 \(bookmark.modelName)",
+                        "收藏于 \(bookmark.createdAt.formatted(date: .abbreviated, time: .shortened))",
+                    ].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }

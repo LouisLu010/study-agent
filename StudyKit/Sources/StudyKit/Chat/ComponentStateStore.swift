@@ -17,6 +17,11 @@ public enum ComponentStateStore {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// 提取一个组件的状态，供单独渲染时用新键恢复。
+    public static func subset(_ json: String, key: String, as targetKey: String = "c0") -> String {
+        updating("", key: targetKey, state: decode(json)[key])
+    }
+
     /// 解析保存的状态。内容为空或格式不对时返回空字典。
     public static func decode(_ json: String) -> [String: Any] {
         guard !json.isEmpty,

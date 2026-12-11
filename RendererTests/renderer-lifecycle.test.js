@@ -100,9 +100,45 @@ test('正式复习保留首次作答、问问 AI 可用且没有重做入口', (
 
 test('超出范围的模拟显示专门提示，不挂载模拟或请求自动修复', () => {
   const page = createBrowser(['renderer.js', 'components.js', 'simulation.js']);
-  page.window.StudyRenderer.render('```simulation\n{"kind":"projectile","params":{"v0":60,"angle":45,"g":10}}\n```', false, { canRepair: true });
+  page.window.StudyRenderer.render('```simulation\n{"kind":"projectile","params":{"v0":60,"angle":45,"g":10}}\n```', false, { canRepair: true, canBookmark: true });
   assert.match(page.root.querySelector('.sa-component-unavailable').textContent, /60.*50.*不能按原题数据模拟/);
   assert.equal(page.root.querySelector('.simulation'), null);
   assert.equal(page.root.querySelector('.sa-repair'), null);
+  assert.equal(page.root.querySelector('.sa-bookmark'), null);
   assert.equal(page.messages.filter(message => message.name === 'componentError').length, 0);
+});
+
+test('组件收藏发送规范化内容与可读标题，更新收藏态时保留作答', () => {
+  const page = createBrowser();
+  const markdown = quiz('$x^2$ 在 x = 2 时的值是？', 4);
+  const renderer = page.window.StudyRenderer;
+  renderer.render(markdown, false, { canBookmark: true });
+  const button = page.root.querySelector('.sa-bookmark');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  submit(page, '4');
+  const input = page.root.querySelector('.quiz-input');
+  button.click();
+  const event = page.messages.find(({ name }) => name === 'bookmarkComponent');
+  assert.deepEqual({ ...event.body }, {
+    key: 'c0', type: 'quiz', markdown: markdown.trim(), title: 'x² 在 x = 2 时的值是？',
+  });
+
+  renderer.setOptions({ bookmarked: [markdown.trim()] });
+  assert.equal(button.classList.contains('is-bookmarked'), true);
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.ok(page.root.querySelector('.sa-bookmark') === button);
+  assert.ok(page.root.querySelector('.quiz-input') === input);
+  assert.equal(input.value, '4');
+  assert.equal(input.disabled, true);
+  renderer.setOptions({ bookmarked: [] });
+  assert.equal(button.classList.contains('is-bookmarked'), false);
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+});
+
+test('没有收藏入口的页面和全屏渲染器都不显示收藏按钮', () => {
+  for (const options of [{ canBookmark: false }, { canBookmark: true, fullscreen: true }]) {
+    const page = createBrowser();
+    page.window.StudyRenderer.render(quiz('2×3 是多少？', 6), false, options);
+    assert.equal(page.root.querySelector('.sa-bookmark'), null);
+  }
 });

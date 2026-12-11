@@ -186,10 +186,13 @@ th { background: var(--fill); font-weight: 600; white-space: nowrap; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* 全屏按钮：卡片右上角 */
-.sa-fullscreen {
-  -webkit-appearance: none;
+.sa-kind-actions {
+  display: flex;
   margin-left: auto;
+  gap: 6px;
+}
+.sa-bookmark, .sa-fullscreen {
+  -webkit-appearance: none;
   border: 0;
   background: var(--accent-fill);
   color: var(--accent);
@@ -202,8 +205,10 @@ th { background: var(--fill); font-weight: 600; white-space: nowrap; }
   cursor: pointer;
   padding: 0;
 }
-.sa-fullscreen svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.sa-fullscreen:active { opacity: 0.65; }
+.sa-kind-actions button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sa-kind-actions button:active { opacity: 0.65; }
+.sa-bookmark.is-bookmarked { background: var(--accent); color: white; }
+.sa-bookmark.is-bookmarked svg { fill: currentColor; }
 /* 全屏页：画面更大；横屏时画面在左，参数面板在右 */
 body.is-fullscreen .simulation-stage { height: 55vh; min-height: 260px; }
 @media (orientation: landscape) and (min-width: 560px) {

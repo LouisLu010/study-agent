@@ -84,6 +84,26 @@ import Testing
     }
 }
 
+@Suite struct BookmarkTests {
+    @Test func componentKeyIgnoresOuterWhitespaceAndDistinguishesContent() {
+        let first = "```graph\n{\"title\":\"抛物线\"}\n```"
+        let second = "```graph\n{\"title\":\"直线\"}\n```"
+        #expect(Bookmark.componentKey(for: first) == Bookmark.componentKey(for: " \n\(first)\n\t"))
+        #expect(Bookmark.componentKey(for: first) != Bookmark.componentKey(for: second))
+    }
+
+    @Test func componentTitleUsesReadableTitleThenConversationThenType() {
+        #expect(Bookmark.componentTitle(type: "graph", specTitle: " 二次\n 函数 ", conversationTitle: "数学") == "二次 函数")
+        #expect(Bookmark.componentTitle(type: "graph", specTitle: "  ", conversationTitle: " 二次函数性质 ") == "二次函数性质 · 坐标图")
+        #expect(Bookmark.componentTitle(type: "steps", specTitle: "", conversationTitle: Conversation.defaultTitle) == "分步讲解")
+        #expect(Bookmark.componentTitle(type: "quiz", specTitle: "", conversationTitle: " ") == "测验")
+        let prefix = String(repeating: "字", count: 40)
+        #expect(Bookmark.componentTitle(type: "quiz", specTitle: prefix + "题", conversationTitle: "数学") == prefix + "…")
+        let types = ["graph", "geometry", "chart", "simulation", "quiz", "steps", "unknown"]
+        #expect(types.map { Bookmark.componentTypeLabel(for: $0) } == ["坐标图", "几何图", "图表", "模拟", "测验", "分步讲解", "组件"])
+    }
+}
+
 @Suite struct SubjectClassifierTests {
     @Test func parsesModelOutput() {
         let result = SubjectClassifier.parse("```json\n{\"subject\": \"物理\", \"topic\": \"平抛运动\"}\n```")
