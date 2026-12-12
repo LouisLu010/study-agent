@@ -87,7 +87,8 @@ import Testing
 
         let reopened = ModelContext(container)
         #expect(try reopened.fetchCount(FetchDescriptor<Conversation>()) == 0)
-        let bookmark = try #require(StudyCenter.componentBookmark(for: messageID, markdown: markdown, in: reopened))
+        let savedBookmark = try StudyCenter.componentBookmark(for: messageID, markdown: markdown, in: reopened)
+        let bookmark = try #require(savedBookmark)
         #expect(bookmark.sourceConversationID == conversationID)
         #expect(bookmark.title == "抛物线 · 坐标图")
         #expect(bookmark.content == markdown)
